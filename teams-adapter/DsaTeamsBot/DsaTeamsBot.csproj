@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <!-- Retarget if your Windows host uses an LTS SDK (for example net8.0 or net10.0). -->
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>DsaTeamsBot</RootNamespace>
+  </PropertyGroup>
+
+  <!--
+    Production Teams media support needs these (Windows hosting, Azure Bot registration, admin consent):
+      Microsoft.Graph.Communications.Calls
+      Microsoft.Graph.Communications.Calls.Media
+      Microsoft.Skype.Bots.Media
+    They are intentionally not referenced yet; see GraphMediaPlatform.cs and ../README.md.
+  -->
+
+</Project>
