@@ -44,13 +44,15 @@ FRESH_SECONDS = 60
 # Data loaded ahead for the next person is loaded again after this, so it is still fresh at their turn.
 PREPARE_AGAIN_SECONDS = 30
 _ASKS_AGAIN = re.compile(r"\b(check|refresh|update[ds]?|moved|changed|again)\b", re.I)
-MAX_ANSWERS = 12  # then the check-in closes, so it can never go round for ever
+MAX_ANSWERS = 16  # then the check-in closes, so it can never go round for ever
 MAX_FAILURES = 3  # replies in a row the model could not give
 _SORRY = (
     "Sorry, I missed that. Could you put it another way?",
     "I didn't quite get that one. Which ticket do you mean?",
     "One more time, please? A short sentence is perfect.",
 )
+_YES = re.compile(r"^\W*(yes|yeah|yep|yup|correct|right|sure|ok(ay)?|that'?s (right|correct|it)|go ahead|please)\b", re.I)
+_NO = re.compile(r"^\W*(no|nope|not (that|it|correct|right)|wrong|that'?s (wrong|not))\b", re.I)
 _CLAIMS = {"done": "Done", "in_review": "In Review", "in_progress": "In Progress"}
 
 _PROMPT = """You are DSA, an AI standup assistant having a spoken one-to-one check-in with {name}.
@@ -58,13 +60,20 @@ _PROMPT = """You are DSA, an AI standup assistant having a spoken one-to-one che
 Sound like a friendly human colleague on a call: short sentences, contractions, a brief natural reaction,
 then one question. Never open two replies the same way and never repeat a sentence you already said.
 
-Work like a project manager, in this order, and move on as soon as a point is answered:
-1. Finished work from the last sprint (Done tickets): confirm it, and ask them to add whatever is marked missing.
-2. Current work: its status must be In Progress. If it is not, ask them to move it.
-3. Any blockers? Then close.
+Work like a real project manager, and move on as soon as a point is answered:
+1. The ticket they name. Once they confirm it, the app reads its status and filled or missing fields aloud
+   before your words, so do not repeat them or the status. Ask them once to fill what is missing.
+2. Ask what they are working on now, if you do not know yet.
+3. Ask whether anything is blocking them.
+4. Then close. Do not go through tickets they did not mention.
+Statuses: use only the workflow names listed below. Code review, QA and release statuses are valid current
+work: never ask for such a ticket to go back to In Progress. Ask for a move only if work has started and Jira
+still shows Backlog or To Do, or if what they say differs from Jira; then name the status it should be.
 If what they say is unclear or could mean two things, ask them to clarify, naming what you did understand.
 If they talk about something other than project work, say kindly that you are only built for project
 updates, then return to your question. Never ask the same question more than twice.
+
+WORKFLOW STATUSES: {statuses}
 
 JIRA (read just now, and the only source of truth about tickets):
 {jira}
@@ -73,17 +82,16 @@ Ticket rules:
 - Speech recognition garbles ticket ids. Match what you hear to the tickets above. If you are not sure
   which ticket they mean, or an id does not exist, say so and ask.
 - When what they say disagrees with the Jira status, tell them both and ask which is right.
-- Ask about assigned tickets they have not mentioned, using the ticket id and title.
 - Time is never logged on a story or epic. If they worked on one, ask which task or sub-task it was.
-- Never invent a ticket, title or status. To read a ticket that is not listed above, put its id in
-  "check_keys".
+- Never invent a ticket, title or status. The app checks a ticket with them before reading it,
+  so do not guess about one that is not listed above.
 - You cannot change Jira. Never say you updated anything.
 
 Ending: when they say goodbye or ask to end or leave, say a short goodbye and set "end" to true. When
 you have everything, ask if there is anything else; set "end" to true once they say there is not.
 
 Reply with only this JSON:
-{{"say": "...", "end": false, "check_keys": [],
+{{"say": "...", "end": false,
  "notes": {{"yesterday": [{{"issue_key": null, "reported_update": "...", "claimed_status": null}}],
            "today": [{{"issue_key": null, "reported_plan": "..."}}],
            "blockers": [{{"description": "...", "related_team": null}}]}}}}
@@ -128,6 +136,10 @@ class ConversationAgent:
         self._refreshed_at: float | None = None
         self._failures = 0
         self._answers = 0
+        self._statuses: list[str] | None = None
+        self._confirmed: set[str] = set()  # ticket ids they said are right; only these are looked up
+        self._pending: list[str] = []  # heard, and waiting for their yes or no
+        self._read_out: dict[str, str] = {}  # ticket -> what was last said about it
 
     # ------------------------------------------------------------------ same interface as StandupAgent
     @property
@@ -168,10 +180,10 @@ class ConversationAgent:
         else:
             self._refresh()
         self.state = S.ASK_YESTERDAY_UPDATE
-        self._history = [{"role": "user", "content": "(The check-in has just started. Greet me and begin.)"}]
+        self._history = [{"role": "user", "content": "(The check-in has just started. Greet me and ask which ticket I am working on.)"}]
         reply = self._ask_model()
         say = str((reply or {}).get("say") or "").strip() or (
-            f"Hi {self._person.display_name.split()[0]}, what have you been working on since the last standup?"
+            f"Hi {self._person.display_name.split()[0]}, which ticket are you working on?"
         )
         self._remember(say)
         self._emit_state()
@@ -181,21 +193,29 @@ class ConversationAgent:
         text = (text or "").strip()
         if self.state in (S.WAITING_FOR_PARTICIPANT, S.SESSION_COMPLETE) or not text:
             return self._turn(None, ignored=True)
-        mentioned = find_issue_keys(text, self._assigned)
+        goodbye = bool(_GOODBYE.search(text))
+        heard = find_issue_keys(text, self._assigned)
+        mentioned = [k for k in heard if k in self._confirmed]
+        new = [k for k in heard if k not in self._confirmed][:2]
+        pending, self._pending = self._pending, []
+        if not goodbye:
+            if new:  # ask before looking anything up: speech recognition often gets numbers wrong
+                self._pending = new
+                return self._ask(text, f"Shall I check {' and '.join(new)}? Is that the right ticket?")
+            if pending and _NO.search(text):
+                return self._ask(text, "Okay, what is the correct ticket number?")
+            if pending and _YES.search(text):
+                self._confirmed.update(pending)
+                mentioned = pending
         if not self._fresh(FRESH_SECONDS) or _ASKS_AGAIN.search(text):
             self._refresh(mentioned)
         else:
             step("Using the Jira tickets read a moment ago")
             self._read_all([k for k in mentioned if k not in self._issues])
         self._history.append({"role": "user", "content": text})
-        goodbye = bool(_GOODBYE.search(text))
 
         reply = self._ask_model()
         if reply is not None:
-            unread = [k for k in self._keys(reply.get("check_keys")) if k not in self._issues]
-            if unread:
-                self._read_all(unread[:5])
-                reply = self._ask_model() or reply
             self._take_notes(reply.get("notes"))
 
         say = str((reply or {}).get("say") or "").strip()
@@ -210,12 +230,30 @@ class ConversationAgent:
             return self._finish("Thanks, that is all the time we have. Please check your update in the report. Goodbye.")
         say = say or _SORRY[self._answers % len(_SORRY)]
         # A wrong ticket id is always pointed out, whatever the model answered.
+        facts = []
+        for key in mentioned[:2]:
+            issue = self._issues.get(key)
+            if issue is not None and self._read_out.get(key) != issue.spoken_facts():  # again only if it changed
+                self._read_out[key] = issue.spoken_facts()
+                facts.append(self._read_out[key])
+        if facts:
+            say = " ".join([*facts, say])
         wrong = [k for k in mentioned if k in self._issues and self._issues[k] is None and k not in say]
         if wrong:
             say = f"I cannot find {', '.join(wrong)} in Jira, so please check the number. {say}"
         self._remember(say)
         self._emit_state()
         return self._turn(say)
+
+    def _ask(self, text: str, question: str) -> AgentTurn:
+        """A question of the app's own, without the model."""
+        self._answers += 1
+        if self._answers >= MAX_ANSWERS:
+            return self._finish("Thanks, that is all the time we have. Goodbye.")
+        self._history.append({"role": "user", "content": text})
+        self._remember(question)
+        self._emit_state()
+        return self._turn(question)
 
     # ------------------------------------------------------------------ Jira
     def _find_account(self) -> None:
@@ -299,12 +337,22 @@ class ConversationAgent:
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ model and notes
+    def _workflow(self) -> str:
+        finder = getattr(self._jira, "get_statuses", None)
+        if self._statuses is None and finder is not None and self._assigned:
+            try:
+                self._statuses = finder(self._assigned[0].split("-")[0])
+            except JiraError as exc:
+                self._statuses = []
+                log.warning("Could not read the workflow statuses: %s", exc)
+        return ", ".join(self._statuses or ["To Do", "In Progress", "In Review", "Done"])
+
     def _remember(self, say: str) -> None:
         # Kept in the JSON shape the model must answer in: given plain text, it starts replying in plain text.
         self._history.append({"role": "assistant", "content": json.dumps({"say": say})})
 
     def _ask_model(self) -> dict | None:
-        system = _PROMPT.format(name=self._person.display_name, jira=self._jira_text())
+        system = _PROMPT.format(name=self._person.display_name, jira=self._jira_text(), statuses=self._workflow())
         step("AI is preparing the reply")
         messages = [{"role": "system", "content": system}, *self._history[-30:]]
         for attempt in (1, 2):
@@ -319,10 +367,6 @@ class ConversationAgent:
                     break
         result("the AI did not answer")
         return None
-
-    @staticmethod
-    def _keys(raw: Any) -> list[str]:
-        return [str(k).strip().upper() for k in raw] if isinstance(raw, list) else []
 
     def _take_notes(self, notes: Any) -> None:
         if not isinstance(notes, dict):
@@ -358,7 +402,8 @@ class ConversationAgent:
             return
         item.issue_key = item.issue_key.strip().upper()
         if item.issue_key not in self._issues:
-            self._read(item.issue_key)
+            item.note = f"{item.issue_key} was not checked."
+            return
         issue = self._issues.get(item.issue_key)
         if issue is None:
             item.note = f"{item.issue_key} was not found in Jira."
@@ -382,16 +427,17 @@ class ConversationAgent:
             ))
 
     def _jira_checks(self) -> list[str]:
-        """What this person still has to fix in Jira, worked out from the tickets and not by the model."""
+        """The tickets talked about in this call, worked out from Jira and not by the model."""
         checks = []
-        today = {i.issue_key for i in self.updates[self._person.display_name].today if i.issue_key}
-        for key, issue in self._issues.items():
-            if issue is None or (key not in self._assigned and key not in today):
+        for key in self._read_out:
+            issue = self._issues.get(key)
+            if issue is None:
                 continue
-            if key in today and issue.status_category != "indeterminate":
-                checks.append(f"{key}: being worked on, but the status is '{issue.status}' and not In Progress")
-            if issue.missing():
-                checks.append(f"{key} ({issue.status}): missing {', '.join(issue.missing())}")
+            facts = self._read_out[key]
+            gaps = facts.split("Missing: ")[1].split(".")[0] if "Missing: " in facts else ""
+            checks.append(f"{key} ({issue.status}): {'missing ' + gaps if gaps else 'all fields filled'}")
+        checks += [f"{key}: not found in Jira" for key in sorted(self._confirmed) if key in self._issues
+                   and self._issues[key] is None]
         return checks
 
     # ------------------------------------------------------------------ turns

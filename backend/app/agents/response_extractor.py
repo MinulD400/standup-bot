@@ -42,7 +42,7 @@ def find_issue_keys(text: str, known_keys: Iterable[str] = ()) -> list[str]:
         if match.group(1).isupper() or key in known:
             found.append((match.start(), key))
     for prefix in {k.split("-")[0] for k in known}:
-        for match in re.finditer(rf"\b{re.escape(prefix)}[\s_]+(\d{{1,6}})\b", text, re.I):
+        for match in re.finditer(rf"\b{re.escape(prefix)}[\s_]*(\d{{1,6}})\b", text, re.I):
             found.append((match.start(), f"{prefix}-{match.group(1)}"))
     ordered: list[str] = []
     for _, key in sorted(found):

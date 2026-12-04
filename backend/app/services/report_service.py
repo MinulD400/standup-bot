@@ -27,6 +27,8 @@ def summarise_participant(update: ParticipantUpdate) -> ParticipantSummary:
     if update.completed:
         summary.status = "reported"
     for item in update.yesterday:
+        if not item.reported_update.strip(" ."):
+            continue
         line = _line(item.issue_key, item.reported_update)
         if item.verification in (VerificationState.VERIFIED, VerificationState.CONFIRMED):
             summary.verified.append(line)
@@ -35,11 +37,17 @@ def summarise_participant(update: ParticipantUpdate) -> ParticipantSummary:
         else:
             summary.reported.append(line)
     for item in update.today:
+        if not item.reported_plan.strip(" ."):
+            continue
         line = _line(item.issue_key, item.reported_plan)
         summary.today_plan.append(line)
         if item.verification == VerificationState.NEEDS_CONFIRMATION:
             summary.needs_confirmation.append(f"{line} (Jira shows {item.jira_status})")
-    summary.needs_confirmation.extend(f"Jira to fix - {check}" for check in update.jira_checks)
+    for check in update.jira_checks:
+        if check.endswith("all fields filled"):
+            summary.verified.append(f"Jira OK - {check}")
+        else:
+            summary.needs_confirmation.append(f"Jira to fix - {check}")
     summary.blockers = list(update.blockers)
     summary.suggested_jira_updates = list(update.suggested_jira_updates)
     return summary

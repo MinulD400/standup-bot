@@ -56,9 +56,34 @@ class JiraIssue:
     def takes_work_logs(self) -> bool:
         return (self.issue_type or "").lower() not in _NO_WORK_LOG
 
+    @property
+    def started(self) -> bool:
+        """Some workflows file a review status under "To Do", though the work is already under way."""
+        return self.status_category != "new" or "review" in self.status.lower()
+
+    def spoken_facts(self) -> str:
+        """What is on the ticket now, in words to read aloud. Never left to the model."""
+        label = ", ".join(self.labels)
+        fields = [(f"labels {label}", "labels", bool(self.labels)),
+                  ("a start date", "start date", bool(self.start_date)),
+                  ("an end date", "end date", bool(self.due_date))]
+        if self.takes_work_logs:
+            fields.append((f"{round(self.time_spent / 3600, 1):g} hours logged", "work log", bool(self.time_spent)))
+        if self.status_category == "done" and self.labels and REQUIRED_LABEL.lower() not in label.lower().split(", "):
+            fields.append(("", f"'{REQUIRED_LABEL}' label", False))
+        have = [text for text, _, filled in fields if filled]
+        lack = [name for _, name, filled in fields if not filled]
+        words = f"Jira shows {self.key} as {self.status}."
+        if have:
+            words += f" It has {', '.join(have)}."
+        words += f" Missing: {', '.join(lack)}." if lack else " Nothing is missing."
+        if not self.takes_work_logs:
+            words += f" It is {'an epic' if (self.issue_type or '').lower() == 'epic' else 'a story'}, so log time on its tasks."
+        return words
+
     def missing(self) -> list[str]:
         """What is still to be filled in: less for current work than for finished work."""
-        if self.status_category == "new":
+        if not self.started:
             return []
         done = self.status_category == "done"
         gaps = []
@@ -248,6 +273,14 @@ class JiraClient:
         if not _ACCOUNT_ID.match(account_id or ""):
             raise JiraError("Invalid Jira account id.")
         return self._search(f'assignee = "{account_id}" AND statusCategory = Done AND updated >= -14d', 20)
+
+    def get_statuses(self, project_key: str) -> list[str]:
+        """The status names of this project's own workflow."""
+        if not re.match(r"^[A-Z][A-Z0-9_]+$", project_key or ""):
+            raise JiraError("Invalid Jira project key.")
+        types = self._request("GET", f"/rest/api/3/project/{project_key}/statuses")
+        names = [s.get("name") for t in (types if isinstance(types, list) else []) for s in t.get("statuses", [])]
+        return list(dict.fromkeys(n for n in names if n))
 
     def find_account_id(self, name: str) -> str | None:
         """The account of the one Jira user whose name matches; None when there is no single match."""
