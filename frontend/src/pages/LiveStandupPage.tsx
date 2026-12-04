@@ -8,8 +8,6 @@ import {
   Checkbox,
   Chip,
   Divider,
-  FormControlLabel,
-  FormGroup,
   Grid2 as Grid,
   LinearProgress,
   MenuItem,
@@ -17,18 +15,43 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import CallIcon from '@mui/icons-material/Call';
-import CheckCircleIcon from '@mui/icons-material/CheckCircle';
-import SendIcon from '@mui/icons-material/Send';
+import { alpha } from '@mui/material/styles';
+import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
+import CallOutlinedIcon from '@mui/icons-material/CallOutlined';
+import CheckCircleOutlineRoundedIcon from '@mui/icons-material/CheckCircleOutlineRounded';
+import SendRoundedIcon from '@mui/icons-material/SendRounded';
+import SkipNextRoundedIcon from '@mui/icons-material/SkipNextRounded';
+import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
+import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
+import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
+import AutoFixHighOutlinedIcon from '@mui/icons-material/AutoFixHighOutlined';
+import RecordVoiceOverOutlinedIcon from '@mui/icons-material/RecordVoiceOverOutlined';
 import { api } from '../services/api';
 import { useMeetingSocket } from '../hooks/useMeetingSocket';
-import { VerificationChip } from '../components/StatusChip';
-import type { HealthStatus, Meeting, Participant, ParticipantUpdate } from '../types';
+import { IssueKeyBadge, StatusPill, UserAvatar, VerificationChip } from '../components/StatusChip';
+import type { ConversationState, HealthStatus, Meeting, Participant, ParticipantUpdate } from '../types';
 
 interface Props {
   health: HealthStatus | null;
   onReportApproved: (reportId: string) => void;
+}
+
+const STATE_LABELS: Record<ConversationState, string> = {
+  WAITING_FOR_PARTICIPANT: 'Waiting for Participant',
+  ASK_YESTERDAY_UPDATE: 'Yesterday Update',
+  ASK_TODAY_PLAN: 'Today Plan',
+  ASK_BLOCKERS: 'Checking Blockers',
+  CONFIRM_UNCLEAR_DETAILS: 'Confirming Details',
+  NEXT_PARTICIPANT: 'Next Speaker',
+  SESSION_COMPLETE: 'Session Complete',
+};
+
+function meetingStatusTone(status: string): 'success' | 'info' | 'primary' | 'neutral' {
+  if (status === 'live') return 'success';
+  if (status === 'approved') return 'info';
+  if (status === 'joining' || status === 'completed') return 'primary';
+  return 'neutral';
 }
 
 export function LiveStandupPage({ health, onReportApproved }: Props) {
@@ -187,112 +210,260 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
     }
   };
 
+  const toggleAllParticipants = () => {
+    if (selectedPids.length === participants.length) {
+      setSelectedPids([]);
+    } else {
+      setSelectedPids(participants.map((p) => p.id));
+    }
+  };
+
   const progressPct =
     liveSession && liveSession.progress.total > 0
       ? Math.round((liveSession.progress.completed / liveSession.progress.total) * 100)
       : 0;
 
   return (
-    <Stack spacing={3}>
-      {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
-      {notice && <Alert severity="info" onClose={() => setNotice(null)}>{notice}</Alert>}
+    <Stack spacing={2.5}>
+      {error && (
+        <Alert severity="error" onClose={() => setError(null)}>
+          {error}
+        </Alert>
+      )}
+      {notice && (
+        <Alert severity="info" onClose={() => setNotice(null)}>
+          {notice}
+        </Alert>
+      )}
 
-      <Grid container spacing={3}>
-        {/* Left: Create / Select Session */}
-        <Grid size={{ xs: 12, md: 4 }}>
-          <Card>
-            <CardContent>
-              <Typography variant="h6" gutterBottom>
-                Create Standup Session
-              </Typography>
-              <Stack spacing={2}>
-                <TextField label="Meeting Title" size="small" value={title} onChange={(e) => setTitle(e.target.value)} />
-                <TextField
-                  label="Teams Join URL (optional)"
-                  size="small"
-                  placeholder="https://teams.microsoft.com/l/meetup-join/..."
-                  value={joinUrl}
-                  onChange={(e) => setJoinUrl(e.target.value)}
-                />
-                <Box>
-                  <Typography variant="caption" color="text.secondary">
-                    Participants ({selectedPids.length} selected)
-                  </Typography>
-                  {participants.length === 0 ? (
-                    <Alert severity="warning" sx={{ mt: 1 }}>
-                      Add participants in Settings &amp; Integrations first.
-                    </Alert>
-                  ) : (
-                    <FormGroup>
-                      {participants.map((p) => (
-                        <FormControlLabel
-                          key={p.id}
-                          control={
-                            <Checkbox
-                              size="small"
-                              checked={selectedPids.includes(p.id)}
-                              onChange={(e) =>
-                                setSelectedPids((prev) =>
-                                  e.target.checked ? [...prev, p.id] : prev.filter((id) => id !== p.id)
-                                )
-                              }
-                            />
-                          }
-                          label={`${p.display_name}${p.jira_account_id ? ' (Jira linked)' : ''}`}
-                        />
-                      ))}
-                    </FormGroup>
-                  )}
-                </Box>
-                <Button variant="contained" onClick={handleCreate}>
-                  Create Session
-                </Button>
-              </Stack>
-
-              <Divider sx={{ my: 2 }} />
-              <TextField
-                select
-                fullWidth
-                size="small"
-                label="Active Session"
-                value={selectedId}
-                onChange={(e) => setSelectedId(e.target.value)}
-              >
-                {meetings.map((m) => (
-                  <MenuItem key={m.id} value={m.id}>
-                    {m.title} ({m.status})
-                  </MenuItem>
-                ))}
-              </TextField>
-            </CardContent>
-          </Card>
-        </Grid>
-
-        {/* Right: Live Session Controls & Review */}
-        <Grid size={{ xs: 12, md: 8 }}>
-          {!meeting ? (
+      <Grid container spacing={3} alignItems="flex-start">
+        {/* Left Column: Session Switcher & Creator */}
+        <Grid size={{ xs: 12, lg: 4 }}>
+          <Stack spacing={2.5}>
+            {/* Active Session Selector */}
             <Card>
               <CardContent>
-                <Typography color="text.secondary">Create or select a standup session to begin.</Typography>
+                <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1.5}>
+                  <Typography variant="subtitle1" fontWeight={700}>
+                    Active Session
+                  </Typography>
+                  <Chip
+                    size="small"
+                    label={`${meetings.length} total`}
+                    sx={{ bgcolor: 'rgba(148, 163, 184, 0.1)', color: 'text.secondary' }}
+                  />
+                </Stack>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Select Standup Session"
+                  value={selectedId}
+                  onChange={(e) => setSelectedId(e.target.value)}
+                  disabled={meetings.length === 0}
+                >
+                  {meetings.map((m) => (
+                    <MenuItem key={m.id} value={m.id}>
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" width="100%" gap={1}>
+                        <Typography variant="body2" noWrap fontWeight={500}>
+                          {m.title}
+                        </Typography>
+                        <StatusPill label={m.status} tone={meetingStatusTone(m.status)} />
+                      </Stack>
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </CardContent>
+            </Card>
+
+            {/* Create New Session */}
+            <Card>
+              <CardContent>
+                <Stack direction="row" alignItems="center" spacing={1} mb={2}>
+                  <GroupsOutlinedIcon fontSize="small" sx={{ color: 'primary.light' }} />
+                  <Typography variant="subtitle1" fontWeight={700}>
+                    New Standup Session
+                  </Typography>
+                </Stack>
+
+                <Stack spacing={2}>
+                  <TextField
+                    label="Meeting Title"
+                    size="small"
+                    fullWidth
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                  />
+                  <TextField
+                    label="Teams Join URL (optional)"
+                    size="small"
+                    fullWidth
+                    placeholder="https://teams.microsoft.com/l/meetup-join/..."
+                    value={joinUrl}
+                    onChange={(e) => setJoinUrl(e.target.value)}
+                  />
+
+                  <Box>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
+                      <Typography variant="caption" fontWeight={600} color="text.secondary">
+                        Participants ({selectedPids.length}/{participants.length})
+                      </Typography>
+                      {participants.length > 0 && (
+                        <Button size="small" variant="text" onClick={toggleAllParticipants} sx={{ py: 0, minWidth: 0 }}>
+                          {selectedPids.length === participants.length ? 'Clear all' : 'Select all'}
+                        </Button>
+                      )}
+                    </Stack>
+
+                    {participants.length === 0 ? (
+                      <Alert severity="warning">
+                        Add participants in Settings &amp; Integrations first.
+                      </Alert>
+                    ) : (
+                      <Box
+                        sx={{
+                          maxHeight: 240,
+                          overflowY: 'auto',
+                          borderRadius: 2,
+                          border: '1px solid rgba(148, 163, 184, 0.12)',
+                          bgcolor: 'rgba(9, 13, 22, 0.45)',
+                          p: 0.75,
+                        }}
+                      >
+                        <Stack spacing={0.5}>
+                          {participants.map((p) => {
+                            const checked = selectedPids.includes(p.id);
+                            return (
+                              <Stack
+                                key={p.id}
+                                direction="row"
+                                alignItems="center"
+                                justifyContent="space-between"
+                                onClick={() =>
+                                  setSelectedPids((prev) =>
+                                    checked ? prev.filter((id) => id !== p.id) : [...prev, p.id]
+                                  )
+                                }
+                                sx={{
+                                  px: 1,
+                                  py: 0.65,
+                                  borderRadius: 1.5,
+                                  cursor: 'pointer',
+                                  bgcolor: checked ? alpha('#6366F1', 0.1) : 'transparent',
+                                  '&:hover': { bgcolor: checked ? alpha('#6366F1', 0.15) : 'rgba(148, 163, 184, 0.06)' },
+                                }}
+                              >
+                                <Stack direction="row" alignItems="center" spacing={1} minWidth={0}>
+                                  <Checkbox size="small" checked={checked} sx={{ p: 0.25 }} />
+                                  <UserAvatar name={p.display_name} size={24} />
+                                  <Typography variant="body2" noWrap fontWeight={checked ? 600 : 400}>
+                                    {p.display_name}
+                                  </Typography>
+                                </Stack>
+                                {p.jira_account_id && (
+                                  <Chip
+                                    size="small"
+                                    label="Jira"
+                                    sx={{
+                                      height: 20,
+                                      fontSize: '0.68rem',
+                                      bgcolor: alpha('#10B981', 0.12),
+                                      color: '#34D399',
+                                      border: `1px solid ${alpha('#10B981', 0.25)}`,
+                                    }}
+                                  />
+                                )}
+                              </Stack>
+                            );
+                          })}
+                        </Stack>
+                      </Box>
+                    )}
+                  </Box>
+
+                  <Button
+                    variant="contained"
+                    fullWidth
+                    startIcon={<AddRoundedIcon />}
+                    onClick={handleCreate}
+                    sx={{ py: 1 }}
+                  >
+                    Create Standup Session
+                  </Button>
+                </Stack>
+              </CardContent>
+            </Card>
+          </Stack>
+        </Grid>
+
+        {/* Right Column: Live Session Controls & Organiser Review */}
+        <Grid size={{ xs: 12, lg: 8 }}>
+          {!meeting ? (
+            <Card>
+              <CardContent sx={{ py: 8, textAlign: 'center' }}>
+                <Box
+                  sx={{
+                    width: 52,
+                    height: 52,
+                    borderRadius: 3,
+                    mx: 'auto',
+                    mb: 2,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    bgcolor: alpha('#6366F1', 0.12),
+                    border: `1px solid ${alpha('#6366F1', 0.28)}`,
+                    color: 'primary.light',
+                  }}
+                >
+                  <RecordVoiceOverOutlinedIcon />
+                </Box>
+                <Typography variant="h6" gutterBottom>
+                  No Active Standup Session
+                </Typography>
+                <Typography variant="body2" color="text.secondary" maxWidth={380} mx="auto">
+                  Create a new standup session on the left or select an existing session to start moderating and reviewing updates.
+                </Typography>
               </CardContent>
             </Card>
           ) : (
-            <Stack spacing={2}>
+            <Stack spacing={2.5}>
+              {/* Session Control Card */}
               <Card>
                 <CardContent>
-                  <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+                  <Stack
+                    direction={{ xs: 'column', sm: 'row' }}
+                    justifyContent="space-between"
+                    alignItems={{ xs: 'flex-start', sm: 'center' }}
+                    spacing={2}
+                  >
                     <Box>
-                      <Typography variant="h6">{meeting.title}</Typography>
-                      <Stack direction="row" spacing={1} mt={0.5}>
-                        <Chip size="small" label={`Status: ${meeting.status}`} color={meeting.status === 'live' ? 'success' : 'default'} />
-                        <Chip size="small" label={connected ? 'Live WS: Connected' : 'Live WS: Disconnected'} variant="outlined" />
-                        {liveSession && <Chip size="small" label={`State: ${liveSession.state}`} color="primary" variant="outlined" />}
+                      <Typography variant="h5" fontWeight={700} mb={0.75}>
+                        {meeting.title}
+                      </Typography>
+                      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                        <StatusPill
+                          label={`Status: ${meeting.status}`}
+                          tone={meetingStatusTone(meeting.status)}
+                          pulse={meeting.status === 'live'}
+                        />
+                        <StatusPill
+                          label={connected ? 'Live Stream Connected' : 'Stream Disconnected'}
+                          tone={connected ? 'success' : 'neutral'}
+                        />
+                        {liveSession && (
+                          <StatusPill
+                            label={STATE_LABELS[liveSession.state] ?? liveSession.state}
+                            tone="primary"
+                          />
+                        )}
                       </Stack>
                     </Box>
-                    <Stack direction="row" spacing={1}>
+
+                    <Stack direction="row" spacing={1.25} flexShrink={0}>
                       <Button
                         variant="outlined"
-                        startIcon={<CallIcon />}
+                        startIcon={<CallOutlinedIcon />}
                         disabled={!meeting.join_url}
                         onClick={handleJoin}
                       >
@@ -300,7 +471,7 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
                       </Button>
                       <Button
                         variant="contained"
-                        startIcon={<PlayArrowIcon />}
+                        startIcon={<PlayArrowRoundedIcon />}
                         disabled={meeting.status === 'approved'}
                         onClick={handleStart}
                       >
@@ -309,56 +480,154 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
                     </Stack>
                   </Stack>
 
+                  {/* Live Progress & Speaker Queue */}
                   {liveSession && (
-                    <Box mt={2}>
-                      <Stack direction="row" justifyContent="space-between" mb={0.5}>
-                        <Typography variant="body2">
-                          Current Speaker: <strong>{liveSession.current_speaker ?? 'None'}</strong>
-                        </Typography>
-                        <Typography variant="body2">
-                          {liveSession.progress.completed} / {liveSession.progress.total} completed
-                        </Typography>
+                    <Box
+                      sx={{
+                        mt: 2.5,
+                        p: 2,
+                        borderRadius: 2.5,
+                        bgcolor: 'rgba(9, 13, 22, 0.5)',
+                        border: '1px solid rgba(148, 163, 184, 0.1)',
+                      }}
+                    >
+                      <Stack
+                        direction={{ xs: 'column', sm: 'row' }}
+                        justifyContent="space-between"
+                        alignItems={{ xs: 'flex-start', sm: 'center' }}
+                        spacing={1}
+                        mb={1.25}
+                      >
+                        <Stack direction="row" alignItems="center" spacing={1.25}>
+                          {liveSession.current_speaker ? (
+                            <UserAvatar name={liveSession.current_speaker} size={30} />
+                          ) : null}
+                          <Box>
+                            <Typography variant="caption" color="text.secondary" display="block" lineHeight={1.1}>
+                              Current Speaker
+                            </Typography>
+                            <Typography variant="subtitle2" fontWeight={700}>
+                              {liveSession.current_speaker ?? 'Waiting to start'}
+                            </Typography>
+                          </Box>
+                        </Stack>
+
+                        <Stack direction="row" alignItems="center" spacing={1}>
+                          <Typography variant="body2" fontWeight={600}>
+                            {liveSession.progress.completed} / {liveSession.progress.total}
+                          </Typography>
+                          <Typography variant="caption" color="text.secondary">
+                            completed ({progressPct}%)
+                          </Typography>
+                        </Stack>
                       </Stack>
-                      <LinearProgress variant="determinate" value={progressPct} sx={{ mb: 1.5 }} />
+
+                      <LinearProgress variant="determinate" value={progressPct} sx={{ mb: 1.75 }} />
+
                       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                        {liveSession.participants.map((p) => (
-                          <Chip
-                            key={p.name}
-                            size="small"
-                            label={`${p.name} · ${p.status}`}
-                            color={p.status === 'active' ? 'primary' : p.status === 'done' ? 'success' : 'default'}
-                          />
-                        ))}
+                        {liveSession.participants.map((p) => {
+                          const isActive = p.status === 'active';
+                          const isDone = p.status === 'done';
+                          const toneColor = isActive ? '#818CF8' : isDone ? '#10B981' : '#94A3B8';
+                          return (
+                            <Chip
+                              key={p.name}
+                              size="small"
+                              avatar={<UserAvatar name={p.name} size={20} />}
+                              label={`${p.name} · ${p.status}`}
+                              sx={{
+                                height: 28,
+                                bgcolor: alpha(toneColor, isActive ? 0.18 : 0.1),
+                                color: isActive ? '#E0E7FF' : isDone ? '#6EE7B7' : '#CBD5E1',
+                                border: `1px solid ${alpha(toneColor, isActive ? 0.45 : 0.22)}`,
+                                fontWeight: isActive ? 600 : 500,
+                              }}
+                            />
+                          );
+                        })}
                       </Stack>
                     </Box>
                   )}
 
+                  {/* DSA Assistant Prompt */}
                   {lastPrompt && (
-                    <Alert severity="info" sx={{ mt: 2 }}>
-                      <strong>DSA Prompt:</strong> {lastPrompt}
-                    </Alert>
+                    <Stack
+                      direction="row"
+                      spacing={1.5}
+                      alignItems="flex-start"
+                      sx={{
+                        mt: 2.5,
+                        p: 1.75,
+                        borderRadius: 2.5,
+                        bgcolor: alpha('#6366F1', 0.09),
+                        border: `1px solid ${alpha('#6366F1', 0.28)}`,
+                      }}
+                    >
+                      <Box
+                        sx={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 1.5,
+                          bgcolor: alpha('#6366F1', 0.2),
+                          color: '#A5B4FC',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          flexShrink: 0,
+                          mt: 0.2,
+                        }}
+                      >
+                        <SmartToyOutlinedIcon fontSize="small" />
+                      </Box>
+                      <Box>
+                        <Typography
+                          variant="caption"
+                          sx={{ fontWeight: 700, color: '#A5B4FC', letterSpacing: '0.04em', textTransform: 'uppercase' }}
+                        >
+                          DSA Assistant Prompt
+                        </Typography>
+                        <Typography variant="body2" sx={{ mt: 0.25, color: 'text.primary' }}>
+                          {lastPrompt}
+                        </Typography>
+                      </Box>
+                    </Stack>
                   )}
 
+                  {/* Simulation Input Bar */}
                   {health?.simulation_enabled && liveSession && liveSession.state !== 'SESSION_COMPLETE' && (
-                    <Stack direction="row" spacing={1} mt={2}>
-                      <TextField
-                        fullWidth
-                        size="small"
-                        label={`Simulate response as ${liveSession.current_speaker ?? 'participant'}`}
-                        placeholder="e.g. I completed PROJ-124 and started PROJ-130"
-                        value={simText}
-                        onChange={(e) => setSimText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleSimulate();
-                        }}
-                      />
-                      <Button variant="contained" endIcon={<SendIcon />} onClick={() => void handleSimulate()}>
-                        Send
-                      </Button>
-                      <Button variant="outlined" onClick={() => void handleSimulate('skip')}>
-                        Skip
-                      </Button>
-                    </Stack>
+                    <Box sx={{ mt: 2.5 }}>
+                      <Typography variant="caption" color="text.secondary" fontWeight={600} display="block" mb={0.75}>
+                        Simulator Input · Speaking as {liveSession.current_speaker ?? 'participant'}
+                      </Typography>
+                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          placeholder="e.g. I completed PROJ-124 and started PROJ-130"
+                          value={simText}
+                          onChange={(e) => setSimText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleSimulate();
+                          }}
+                        />
+                        <Stack direction="row" spacing={1} flexShrink={0}>
+                          <Button
+                            variant="contained"
+                            endIcon={<SendRoundedIcon />}
+                            onClick={() => void handleSimulate()}
+                          >
+                            Send
+                          </Button>
+                          <Button
+                            variant="outlined"
+                            startIcon={<SkipNextRoundedIcon />}
+                            onClick={() => void handleSimulate('skip')}
+                          >
+                            Skip
+                          </Button>
+                        </Stack>
+                      </Stack>
+                    </Box>
                   )}
                 </CardContent>
               </Card>
@@ -367,108 +636,258 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
               {updates.length > 0 && (
                 <Card>
                   <CardContent>
-                    <Typography variant="h6" gutterBottom>
-                      Session Updates (Organiser Review)
-                    </Typography>
+                    <Stack direction="row" justifyContent="space-between" alignItems="center" mb={2.25}>
+                      <Box>
+                        <Typography variant="h6">Session Updates — Organiser Review</Typography>
+                        <Typography variant="caption" color="text.secondary">
+                          Verify extracted Jira references, remove false blockers, and approve the final report.
+                        </Typography>
+                      </Box>
+                      <StatusPill label={`${updates.length} participants`} tone="info" />
+                    </Stack>
+
                     <Stack spacing={2}>
                       {updates.map((u) => (
-                        <Box key={u.participant} sx={{ p: 1.5, border: '1px solid', borderColor: 'divider', borderRadius: 1 }}>
-                          <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1}>
-                            <Typography fontWeight={600}>{u.participant}</Typography>
-                            <Chip
-                              size="small"
+                        <Box
+                          key={u.participant}
+                          sx={{
+                            p: 2,
+                            borderRadius: 2.5,
+                            bgcolor: 'rgba(9, 13, 22, 0.45)',
+                            border: '1px solid rgba(148, 163, 184, 0.12)',
+                          }}
+                        >
+                          <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.5}>
+                            <Stack direction="row" alignItems="center" spacing={1.25}>
+                              <UserAvatar name={u.participant} size={30} />
+                              <Typography variant="subtitle1" fontWeight={700}>
+                                {u.participant}
+                              </Typography>
+                            </Stack>
+                            <StatusPill
                               label={u.skipped ? 'Skipped' : u.completed ? 'Completed' : 'In Progress'}
-                              color={u.completed ? 'success' : 'default'}
+                              tone={u.completed ? 'success' : u.skipped ? 'warning' : 'neutral'}
                             />
                           </Stack>
 
-                          {u.yesterday.length > 0 && (
-                            <Box mb={1}>
-                              <Typography variant="caption" color="text.secondary">Yesterday</Typography>
-                              {u.yesterday.map((item, idx) => (
-                                <Stack key={idx} direction="row" spacing={1} alignItems="center" mt={0.5} flexWrap="wrap">
-                                  <Typography variant="body2">
-                                    <strong>{item.issue_key ?? 'General'}:</strong> {item.reported_update}
-                                  </Typography>
-                                  <VerificationChip state={item.verification} />
-                                  {item.jira_status && <Chip size="small" label={`Jira: ${item.jira_status}`} />}
-                                </Stack>
-                              ))}
-                            </Box>
-                          )}
-
-                          {u.today.length > 0 && (
-                            <Box mb={1}>
-                              <Typography variant="caption" color="text.secondary">Today</Typography>
-                              {u.today.map((item, idx) => (
-                                <Stack key={idx} direction="row" spacing={1} alignItems="center" mt={0.5} flexWrap="wrap">
-                                  <Typography variant="body2">
-                                    <strong>{item.issue_key ?? 'General'}:</strong> {item.reported_plan}
-                                  </Typography>
-                                  <VerificationChip state={item.verification} />
-                                </Stack>
-                              ))}
-                            </Box>
-                          )}
-
-                          {u.blockers.length > 0 && (
-                            <Box mb={1}>
-                              <Typography variant="caption" color="error">Blockers</Typography>
-                              <Stack direction="row" spacing={1} flexWrap="wrap" mt={0.5}>
-                                {u.blockers.map((b, idx) => (
-                                  <Chip
-                                    key={idx}
-                                    size="small"
-                                    color="error"
-                                    variant="outlined"
-                                    label={`${b.description}${b.related_team ? ` (${b.related_team})` : ''}`}
-                                    onDelete={() => void handleRemoveBlocker(u, idx)}
-                                  />
-                                ))}
-                              </Stack>
-                            </Box>
-                          )}
-
-                          {u.suggested_jira_updates.length > 0 && (
-                            <Box>
-                              <Typography variant="caption" color="warning.main">
-                                Suggested Jira Updates (Read-Only)
-                              </Typography>
-                              {u.suggested_jira_updates.map((s, idx) => (
-                                <Typography key={idx} variant="body2">
-                                  {s.issue_key}: {s.current_status ?? '?'} → <strong>{s.suggested_status}</strong> ({s.reason})
+                          <Stack spacing={1.5}>
+                            {u.yesterday.length > 0 && (
+                              <Box>
+                                <Typography
+                                  variant="caption"
+                                  sx={{
+                                    display: 'block',
+                                    mb: 0.75,
+                                    fontWeight: 700,
+                                    letterSpacing: '0.06em',
+                                    textTransform: 'uppercase',
+                                    color: 'text.secondary',
+                                    fontSize: '0.68rem',
+                                  }}
+                                >
+                                  Yesterday
                                 </Typography>
-                              ))}
-                            </Box>
-                          )}
+                                <Stack spacing={0.75}>
+                                  {u.yesterday.map((item, idx) => (
+                                    <Stack
+                                      key={idx}
+                                      direction="row"
+                                      spacing={1}
+                                      alignItems="center"
+                                      flexWrap="wrap"
+                                      useFlexGap
+                                    >
+                                      {item.issue_key ? (
+                                        <IssueKeyBadge issueKey={item.issue_key} />
+                                      ) : (
+                                        <Chip
+                                          size="small"
+                                          label="General"
+                                          sx={{ height: 22, bgcolor: 'rgba(148, 163, 184, 0.12)', color: 'text.secondary' }}
+                                        />
+                                      )}
+                                      <Typography variant="body2">{item.reported_update}</Typography>
+                                      <VerificationChip state={item.verification} />
+                                      {item.jira_status && (
+                                        <Chip
+                                          size="small"
+                                          label={`Jira: ${item.jira_status}`}
+                                          sx={{
+                                            height: 22,
+                                            bgcolor: 'rgba(148, 163, 184, 0.1)',
+                                            color: 'text.secondary',
+                                          }}
+                                        />
+                                      )}
+                                    </Stack>
+                                  ))}
+                                </Stack>
+                              </Box>
+                            )}
+
+                            {u.today.length > 0 && (
+                              <Box>
+                                <Typography
+                                  variant="caption"
+                                  sx={{
+                                    display: 'block',
+                                    mb: 0.75,
+                                    fontWeight: 700,
+                                    letterSpacing: '0.06em',
+                                    textTransform: 'uppercase',
+                                    color: 'text.secondary',
+                                    fontSize: '0.68rem',
+                                  }}
+                                >
+                                  Today&apos;s Plan
+                                </Typography>
+                                <Stack spacing={0.75}>
+                                  {u.today.map((item, idx) => (
+                                    <Stack
+                                      key={idx}
+                                      direction="row"
+                                      spacing={1}
+                                      alignItems="center"
+                                      flexWrap="wrap"
+                                      useFlexGap
+                                    >
+                                      {item.issue_key ? (
+                                        <IssueKeyBadge issueKey={item.issue_key} />
+                                      ) : (
+                                        <Chip
+                                          size="small"
+                                          label="General"
+                                          sx={{ height: 22, bgcolor: 'rgba(148, 163, 184, 0.12)', color: 'text.secondary' }}
+                                        />
+                                      )}
+                                      <Typography variant="body2">{item.reported_plan}</Typography>
+                                      <VerificationChip state={item.verification} />
+                                    </Stack>
+                                  ))}
+                                </Stack>
+                              </Box>
+                            )}
+
+                            {u.blockers.length > 0 && (
+                              <Box>
+                                <Stack direction="row" alignItems="center" spacing={0.6} mb={0.75}>
+                                  <WarningAmberRoundedIcon sx={{ fontSize: 15, color: 'error.main' }} />
+                                  <Typography
+                                    variant="caption"
+                                    sx={{
+                                      fontWeight: 700,
+                                      letterSpacing: '0.06em',
+                                      textTransform: 'uppercase',
+                                      color: 'error.light',
+                                      fontSize: '0.68rem',
+                                    }}
+                                  >
+                                    Blockers
+                                  </Typography>
+                                </Stack>
+                                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                                  {u.blockers.map((b, idx) => (
+                                    <Chip
+                                      key={idx}
+                                      size="small"
+                                      label={`${b.description}${b.related_team ? ` (${b.related_team})` : ''}`}
+                                      onDelete={() => void handleRemoveBlocker(u, idx)}
+                                      sx={{
+                                        bgcolor: alpha('#F43F5E', 0.12),
+                                        color: '#FDA4AF',
+                                        border: `1px solid ${alpha('#F43F5E', 0.3)}`,
+                                        '& .MuiChip-deleteIcon': { color: '#FB7185' },
+                                      }}
+                                    />
+                                  ))}
+                                </Stack>
+                              </Box>
+                            )}
+
+                            {u.suggested_jira_updates.length > 0 && (
+                              <Box
+                                sx={{
+                                  p: 1.25,
+                                  borderRadius: 2,
+                                  bgcolor: alpha('#F59E0B', 0.08),
+                                  border: `1px solid ${alpha('#F59E0B', 0.22)}`,
+                                }}
+                              >
+                                <Stack direction="row" alignItems="center" spacing={0.75} mb={0.5}>
+                                  <AutoFixHighOutlinedIcon sx={{ fontSize: 15, color: 'warning.light' }} />
+                                  <Typography
+                                    variant="caption"
+                                    sx={{
+                                      fontWeight: 700,
+                                      letterSpacing: '0.05em',
+                                      textTransform: 'uppercase',
+                                      color: 'warning.light',
+                                      fontSize: '0.68rem',
+                                    }}
+                                  >
+                                    Suggested Jira Updates (Read-Only)
+                                  </Typography>
+                                </Stack>
+                                <Stack spacing={0.5}>
+                                  {u.suggested_jira_updates.map((s, idx) => (
+                                    <Stack key={idx} direction="row" spacing={0.85} alignItems="center" flexWrap="wrap" useFlexGap>
+                                      <IssueKeyBadge issueKey={s.issue_key} />
+                                      <Typography variant="body2" color="text.primary">
+                                        {s.current_status ?? '?'} → <strong>{s.suggested_status}</strong>
+                                      </Typography>
+                                      <Typography variant="caption" color="text.secondary">
+                                        ({s.reason})
+                                      </Typography>
+                                    </Stack>
+                                  ))}
+                                </Stack>
+                              </Box>
+                            )}
+                          </Stack>
                         </Box>
                       ))}
 
                       <Divider />
-                      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-                        <TextField
-                          size="small"
-                          label="Approved By"
-                          value={approvedBy}
-                          onChange={(e) => setApprovedBy(e.target.value)}
-                        />
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Organiser Notes (optional)"
-                          value={organiserNotes}
-                          onChange={(e) => setOrganiserNotes(e.target.value)}
-                        />
-                        <Button
-                          variant="contained"
-                          color="success"
-                          startIcon={<CheckCircleIcon />}
-                          onClick={handleApprove}
-                          sx={{ whiteSpace: 'nowrap' }}
-                        >
-                          Approve Report
-                        </Button>
-                      </Stack>
+
+                      {/* Approval Bar */}
+                      <Box
+                        sx={{
+                          p: 2,
+                          borderRadius: 2.5,
+                          bgcolor: alpha('#10B981', 0.06),
+                          border: `1px solid ${alpha('#10B981', 0.22)}`,
+                        }}
+                      >
+                        <Typography variant="subtitle2" fontWeight={700} color="#6EE7B7" mb={1.5}>
+                          Approve &amp; Finalize Standup Report
+                        </Typography>
+                        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} alignItems="stretch">
+                          <TextField
+                            size="small"
+                            label="Approved By"
+                            value={approvedBy}
+                            onChange={(e) => setApprovedBy(e.target.value)}
+                            sx={{ minWidth: { sm: 180 } }}
+                          />
+                          <TextField
+                            fullWidth
+                            size="small"
+                            label="Organiser Notes (optional)"
+                            placeholder="Add executive context or follow-up notes..."
+                            value={organiserNotes}
+                            onChange={(e) => setOrganiserNotes(e.target.value)}
+                          />
+                          <Button
+                            variant="contained"
+                            color="success"
+                            startIcon={<CheckCircleOutlineRoundedIcon />}
+                            onClick={handleApprove}
+                            sx={{ whiteSpace: 'nowrap', px: 2.5 }}
+                          >
+                            Approve Report
+                          </Button>
+                        </Stack>
+                      </Box>
                     </Stack>
                   </CardContent>
                 </Card>

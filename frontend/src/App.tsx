@@ -1,22 +1,13 @@
 import { useEffect, useState } from 'react';
-import { createTheme, CssBaseline, ThemeProvider } from '@mui/material';
+import { CssBaseline, ThemeProvider } from '@mui/material';
 import { Layout, type PageKey } from './components/Layout';
 import { LiveStandupPage } from './pages/LiveStandupPage';
 import { JiraIntelligencePage } from './pages/JiraIntelligencePage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { api } from './services/api';
+import { theme } from './theme';
 import type { HealthStatus } from './types';
-
-const theme = createTheme({
-  palette: {
-    mode: 'dark',
-    primary: { main: '#6366f1' },
-    secondary: { main: '#38bdf8' },
-    background: { default: '#0f1220', paper: '#171b2e' },
-  },
-  shape: { borderRadius: 10 },
-});
 
 export function App() {
   const [page, setPage] = useState<PageKey>('live');
