@@ -3,6 +3,7 @@ services:
     name: dsa-standup
     runtime: docker
     plan: free
+    region: singapore
     healthCheckPath: /api/health
     envVars:
       # "sync: false" means Render asks for the value; nothing secret is stored here.
