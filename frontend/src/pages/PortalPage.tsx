@@ -251,17 +251,23 @@ export function PortalPage({ roomName }: { roomName: string }) {
     announcement = browserSay(text, true).then(() => setNotices((n) => n - 1));
   }
 
-  // Say why there is a wait when Jira takes more than a moment.
-  const searching = Boolean(
-    room?.busy && room.steps?.some((s) => s.seconds === null && /^(Finding|Searching|Looking up)/.test(s.text))
-  );
+  // Say why there is a wait, but only when Jira really is slow, and in words that fit what it is doing.
+  const slowStep = room?.busy ? room.steps?.find((s) => s.seconds === null && /^(Finding|Searching|Looking up)/.test(s.text)) : undefined;
+  const searching = Boolean(slowStep);
   useEffect(() => {
     if (!room?.busy) waitSaid.current = false;
   }, [room?.busy]);
   useEffect(() => {
     if (!searching || speaking || waitSaid.current) return;
-    waitSaid.current = true;
-    announce("Please wait, I'm checking Jira.");
+    const lines = slowStep!.text.startsWith('Looking up')
+      ? ['Let me check that ticket.', 'One second, opening it.', 'Checking that one now.']
+      : ['One moment, getting your tickets.', 'Just a second.', 'Bear with me a moment.'];
+    // A quick answer needs no notice.
+    const wait = window.setTimeout(() => {
+      waitSaid.current = true;
+      announce(lines[Math.floor(Math.random() * lines.length)]);
+    }, 1800);
+    return () => window.clearTimeout(wait);
   }, [searching, speaking]);
 
   const voice = useVoice(

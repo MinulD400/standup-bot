@@ -44,7 +44,7 @@ def summarise_participant(update: ParticipantUpdate) -> ParticipantSummary:
         if item.verification == VerificationState.NEEDS_CONFIRMATION:
             summary.needs_confirmation.append(f"{line} (Jira shows {item.jira_status})")
     for check in update.jira_checks:
-        if check.endswith("all fields filled"):
+        if check.endswith(("all fields filled", "all good")):
             summary.verified.append(f"Jira OK - {check}")
         else:
             summary.needs_confirmation.append(f"Jira to fix - {check}")

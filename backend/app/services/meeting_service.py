@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agents.conversation_agent import ConversationAgent
+from app.agents.scripted_agent import ScriptedAgent
 from app.agents.standup_agent import StandupAgent
 from app.agents.team_agent import TeamAgent
 from app.integrations.teams_client import AdapterError, AdapterNotConfigured
@@ -96,7 +97,7 @@ def start_session(container: Container, db: Session, meeting: Meeting) -> AgentT
     # Without a Teams link the AI leads, one person at a time. Teams meetings keep the fixed questions.
     if container.writer is not None and participants and not meeting.join_url:
         agent = (
-            ConversationAgent(participants[0], container.jira, container.writer, on_event=on_event)
+            ScriptedAgent(participants[0], container.jira, container.writer, on_event=on_event)
             if len(participants) == 1
             else TeamAgent(participants, container.jira, container.writer, on_event=on_event)
         )

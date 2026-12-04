@@ -9,6 +9,7 @@ from typing import Any, Callable
 
 from app.agents.progress import step
 from app.agents.conversation_agent import ChatModel, ConversationAgent
+from app.agents.scripted_agent import ScriptedAgent
 from app.integrations.jira_client import JiraSource
 from app.schemas.standup import AgentTurn, ConversationState, ParticipantRef
 
@@ -31,7 +32,7 @@ class TeamAgent:
             if on_event and kind != "state":  # each person's own state would hide the others
                 on_event(kind, payload)
 
-        self._agents = [ConversationAgent(p, jira, model, on_event=forward) for p in participants]
+        self._agents = [ScriptedAgent(p, jira, model, on_event=forward) for p in participants]
         self.updates = {name: u for a in self._agents for name, u in a.updates.items()}
         self._index = 0
         self._preparing: dict[int, Future] = {}

@@ -61,7 +61,7 @@ def test_one_room_only_host_starts_and_people_take_turns():
         client.post("/api/room/listen", content=b"a", headers=first)
         assert client.post("/api/room/listen", content=b"a", headers=first).status_code == 200  # retry, counted once
         view = client.get("/api/room", headers=guest).json()
-        assert view["speaker"] == "Bob" and "Hello Bob." in view["line"]
+        assert view["speaker"] == "Bob" and "Hi Bob," in view["line"]
 
         client.post("/api/room/listen", content=b"a", headers={**guest, **audio})
         assert client.get("/api/room", headers=host).json()["phase"] == "done"
@@ -100,11 +100,18 @@ def test_refused_natural_voice_is_asked_once_and_is_not_an_error():
 def test_room_shows_each_step_of_a_reply():
     container = make_container()
     container.writer = FakeModel()
+    container.transcriber = Transcriber(
+        "key", "http://stt.invalid/v1", "whisper",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"text": "Nothing to report."})),
+    )
     with TestClient(create_app(container)) as client:
         person = client.post("/api/participants", json={"display_name": "Ann"}).json()
         token = client.post("/api/room/join", json={"participant_id": person["id"]}).json()["token"]
-        view = client.post("/api/room/start", headers={"X-Room-Token": token}).json()
-        assert "AI is preparing the reply" in [s["text"] for s in view["steps"]]
+        headers = {"X-Room-Token": token}
+        client.post("/api/room/start", headers=headers)
+        client.post("/api/room/listen", content=b"a", headers={**headers, "Content-Type": "audio/webm"})
+        view = client.get("/api/room", headers=headers).json()
+        assert "Converting Ann's speech to text" in [s["text"] for s in view["steps"]]
         assert all(s["seconds"] is not None for s in view["steps"])  # nothing is left spinning
 
 
