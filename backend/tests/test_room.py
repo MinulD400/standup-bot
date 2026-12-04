@@ -1,6 +1,7 @@
 import httpx
 from fastapi.testclient import TestClient
 
+from app.api.room import _is_ticket_noise, _stt_hint
 from app.integrations.stt import Transcriber
 from app.integrations.tts_groq import Voice
 from app.main import create_app
@@ -102,3 +103,21 @@ def test_room_shows_each_step_of_a_reply():
         view = client.post("/api/room/start", headers={"X-Room-Token": token}).json()
         assert "AI is preparing the reply" in [s["text"] for s in view["steps"]]
         assert all(s["seconds"] is not None for s in view["steps"])  # nothing is left spinning
+
+
+def test_recited_ticket_lists_are_rejected_and_the_hint_names_only_the_project():
+    assert _stt_hint(["TAL-1", "TAL-188"]) == "Daily standup about TAL Jira tickets."
+    assert _stt_hint([]) == "Daily standup."
+    assert _is_ticket_noise("TAL-364, L-300, TAL-188, TAL-1000, TAL-218, TAL-129, TAL-118, TAL-135, TAL-179, TAL18,")
+    assert not _is_ticket_noise("I worked on TAL-300 yesterday and today I will pick up TAL-321.")
+    assert not _is_ticket_noise("TAL-300")
+
+
+def test_words_guessed_over_silence_are_dropped():
+    def reply(probability):
+        body = {"text": "Thank you.", "segments": [{"no_speech_prob": probability}]}
+        transport = httpx.MockTransport(lambda _: httpx.Response(200, json=body))
+        return Transcriber("key", "http://stt.invalid/v1", "whisper", transport=transport).transcribe(b"a", "audio/webm")
+
+    assert reply(0.9) == ""
+    assert reply(0.05) == "Thank you."

@@ -75,6 +75,14 @@ Reply with only this JSON:
 these rules."""
 
 
+def _error_code(exc: Exception) -> str:
+    """The provider's short reason only: its full message can repeat what was said."""
+    try:
+        return str(exc.response.json()["error"]["code"])[:60]
+    except Exception:
+        return ""
+
+
 class ChatModel(Protocol):
     def chat_json(self, messages: list[dict[str, str]]) -> dict: ...
 
@@ -267,7 +275,7 @@ class ConversationAgent:
         except Exception as exc:  # never let the model break the check-in
             status = getattr(getattr(exc, "response", None), "status_code", "")
             result("the AI did not answer")
-            log.warning("AI conversation failed (%s %s).", type(exc).__name__, status)
+            log.warning("AI conversation failed (%s %s %s).", type(exc).__name__, status, _error_code(exc))
             return None
 
     @staticmethod

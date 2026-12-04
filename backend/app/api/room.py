@@ -41,6 +41,21 @@ log = logging.getLogger("uvicorn.error")
 VOICE_PAUSE = 300  # seconds
 
 
+_TICKET = re.compile(r"\b[A-Za-z]{1,10}-?\d+(?:[-,]\d+)*\b")
+
+
+def _stt_hint(keys: list[str]) -> str:
+    """Only the project prefixes: given a list of tickets, the recogniser recites it over unclear audio."""
+    prefixes = ", ".join(sorted({key.split("-")[0] for key in keys}))
+    return f"Daily standup about {prefixes} Jira tickets." if prefixes else "Daily standup."
+
+
+def _is_ticket_noise(text: str) -> bool:
+    """A long run of ticket ids and little else is made up, not something a person said."""
+    tickets = len(_TICKET.findall(text))
+    return tickets > 8 and tickets * 2 > len(text.split())
+
+
 class _HidePolling(logging.Filter):
     """Every browser asks for the room state about once a second, which would bury everything else."""
 
@@ -482,14 +497,13 @@ async def listen(request: Request, x_room_token: str = Header(), container: Cont
         with _showing_steps(room):
             progress.step(f"Converting {me.name}'s speech to text")
             try:
-                # Naming the speaker's ticket ids helps the recogniser spell them correctly.
-                keys = ", ".join(getattr(session.agent, "known_keys", list)())
-                heard = container.transcriber.transcribe(audio, content_type, f"Daily standup. Jira tickets {keys}.")
+                hint = _stt_hint(getattr(session.agent, "known_keys", list)())
+                heard = container.transcriber.transcribe(audio, content_type, hint)
             except TranscriptionError as exc:
                 progress.result("failed")
                 log.warning("%s", exc)
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
-            if not heard:
+            if not heard or _is_ticket_noise(heard):
                 progress.result("no speech recognised")
                 log.info("[room %s] %s: no speech recognised", room.name, me.name)
                 return {"heard": False}
