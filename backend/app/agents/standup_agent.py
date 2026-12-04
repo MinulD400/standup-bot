@@ -159,16 +159,13 @@ class StandupAgent:
         return [i.key for i in self._issues.get(name, [])]
 
     def _lookup(self, key: str) -> JiraIssue | None:
-        if key in self._cache:
-            return self._cache[key]
-        issue: JiraIssue | None = None
+        """Ask Jira for the ticket's status now; the copy loaded at the start is only a fallback."""
         if self._jira is not None:
             try:
-                issue = self._jira.get_issue(key)
+                self._cache[key] = self._jira.get_issue(key)
             except JiraError:
-                issue = None
-        self._cache[key] = issue
-        return issue
+                pass
+        return self._cache.get(key)
 
     # ------------------------------------------------------------------ answer handlers
     def _on_yesterday(self, cur: ParticipantRef, text: str) -> AgentTurn:

@@ -32,6 +32,12 @@ interface Props {
 }
 
 function reportToMarkdown(r: ApprovedReport): string {
+  // With an AI summary, share that rather than the line-by-line notes.
+  if (r.summary_document) {
+    const parts = [`# ${r.title} — ${r.date}`, `Approved by **${r.approved_by}**`, r.summary_document];
+    if (r.organiser_notes) parts.push('## Organiser Notes', r.organiser_notes);
+    return parts.join('\n\n');
+  }
   const lines = [
     `# ${r.title} — ${r.date}`,
     `Approved by **${r.approved_by}**`,
@@ -275,7 +281,18 @@ export function ReportsPage({ initialReportId }: Props) {
 
                 {/* Participant Summaries */}
                 <Stack spacing={2}>
-                  {selected.participants.map((p) => (
+                  {selected.summary_document && (
+                    <Box sx={{ p: 2, border: '1px solid', borderColor: 'primary.main', borderRadius: 1 }}>
+                      <Typography variant="subtitle1" fontWeight={600} gutterBottom>
+                        Summary (AI-written, check before sharing)
+                      </Typography>
+                      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
+                        {selected.summary_document}
+                      </Typography>
+                    </Box>
+                  )}
+                  {/* Detailed notes are only needed when there is no summary. */}
+                  {!selected.summary_document && selected.participants.map((p) => (
                     <Box
                       key={p.participant}
                       sx={{

@@ -8,12 +8,17 @@ import type {
   ReportListItem,
   UtteranceReply,
 } from '../types';
+import { fetchRetry } from './retry';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  const options = {
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
-  });
+  };
+  // Only reads are repeated; sending a change twice could apply it twice.
+  const change = Boolean(init?.method && init.method !== 'GET');
+  const res = await fetchRetry(path, options, change ? { tries: 1, timeoutMs: 60000 } : undefined);
+  if (res.status === 401) window.location.reload(); // signed out: the sign-in screen appears
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -29,6 +34,8 @@ export const api = {
   listParticipants: () => request<Participant[]>('/api/participants'),
   createParticipant: (body: { display_name: string; email?: string | null; jira_account_id?: string | null }) =>
     request<Participant>('/api/participants', { method: 'POST', body: JSON.stringify(body) }),
+  updateParticipant: (id: number, body: { display_name: string; email?: string | null; jira_account_id?: string | null }) =>
+    request<Participant>(`/api/participants/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteParticipant: (id: number) => request<void>(`/api/participants/${id}`, { method: 'DELETE' }),
 
   // Meetings

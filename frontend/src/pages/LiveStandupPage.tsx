@@ -28,7 +28,8 @@ import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import AutoFixHighOutlinedIcon from '@mui/icons-material/AutoFixHighOutlined';
 import RecordVoiceOverOutlinedIcon from '@mui/icons-material/RecordVoiceOverOutlined';
 import { api } from '../services/api';
-import { useMeetingSocket } from '../hooks/useMeetingSocket';
+import { useMeetingSocket, type LiveEvent } from '../hooks/useMeetingSocket';
+import { TurnBanner } from '../components/TurnBanner';
 import { IssueKeyBadge, StatusPill, UserAvatar, VerificationChip } from '../components/StatusChip';
 import type { ConversationState, HealthStatus, Meeting, Participant, ParticipantUpdate } from '../types';
 
@@ -113,13 +114,29 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
     if (selectedId) void refreshMeeting(selectedId);
   }, [selectedId, refreshMeeting]);
 
+  const [turnEvent, setTurnEvent] = useState<LiveEvent | null>(null);
+  useEffect(() => setTurnEvent(null), [selectedId]);
+
   const { connected, snapshot } = useMeetingSocket(selectedId || null, (ev) => {
+    if (ev.type === 'turn') setTurnEvent(ev);
     if (ev.type === 'update' || ev.type === 'meeting_status') {
       if (selectedId) void refreshMeeting(selectedId);
     }
   });
 
   const liveSession = snapshot ?? meeting?.session ?? null;
+
+  const [pending, setPending] = useState<string | null>(null); // the button that is waiting
+  const run = async (name: string, action: () => Promise<void>) => {
+    if (pending) return;
+    setPending(name);
+    try {
+      await action();
+    } finally {
+      setPending(null);
+    }
+  };
+  const busy = (name: string) => ({ loading: pending === name, loadingPosition: 'start' as const });
 
   const handleCreate = async () => {
     setError(null);
@@ -235,6 +252,8 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
           {notice}
         </Alert>
       )}
+
+      <TurnBanner event={turnEvent} />
 
       <Grid container spacing={3} alignItems="flex-start">
         {/* Left Column: Session Switcher & Creator */}
@@ -385,7 +404,8 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
                     variant="contained"
                     fullWidth
                     startIcon={<AddRoundedIcon />}
-                    onClick={handleCreate}
+                    {...busy('create')}
+                    onClick={() => void run('create', handleCreate)}
                     sx={{ py: 1 }}
                   >
                     Create Standup Session
@@ -465,7 +485,8 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
                         variant="outlined"
                         startIcon={<CallOutlinedIcon />}
                         disabled={!meeting.join_url}
-                        onClick={handleJoin}
+                        {...busy('join')}
+                        onClick={() => void run('join', handleJoin)}
                       >
                         Join Teams
                       </Button>
@@ -473,7 +494,8 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
                         variant="contained"
                         startIcon={<PlayArrowRoundedIcon />}
                         disabled={meeting.status === 'approved'}
-                        onClick={handleStart}
+                        {...busy('start')}
+                        onClick={() => void run('start', handleStart)}
                       >
                         Start Standup
                       </Button>
@@ -614,14 +636,17 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
                           <Button
                             variant="contained"
                             endIcon={<SendRoundedIcon />}
-                            onClick={() => void handleSimulate()}
+                            loading={pending === 'send'}
+                            loadingPosition="end"
+                            onClick={() => void run('send', () => handleSimulate())}
                           >
                             Send
                           </Button>
                           <Button
                             variant="outlined"
                             startIcon={<SkipNextRoundedIcon />}
-                            onClick={() => void handleSimulate('skip')}
+                            {...busy('skip')}
+                            onClick={() => void run('skip', () => handleSimulate('skip'))}
                           >
                             Skip
                           </Button>
@@ -881,7 +906,8 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
                             variant="contained"
                             color="success"
                             startIcon={<CheckCircleOutlineRoundedIcon />}
-                            onClick={handleApprove}
+                            {...busy('approve')}
+                            onClick={() => void run('approve', handleApprove)}
                             sx={{ whiteSpace: 'nowrap', px: 2.5 }}
                           >
                             Approve Report

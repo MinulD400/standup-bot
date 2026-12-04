@@ -5,10 +5,12 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import jira, meetings, participants, reports
+from app import auth
+from app.api import jira, meetings, participants, reports, room
 from app.config import get_settings
 from app.services.container import Container, build_container
 from app.services.errors import ConflictError, NotFoundError, ServiceUnavailableError
@@ -17,11 +19,24 @@ from app.services.errors import ConflictError, NotFoundError, ServiceUnavailable
 _DASHBOARD = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 
+class _CachedFiles(StaticFiles):
+    """Built files have a new name whenever they change, so browsers may keep them; the page itself is rechecked."""
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        hashed = path.replace("\\", "/").startswith("assets/")
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if hashed else "no-cache"
+        return response
+
+
 def create_app(container: Container | None = None) -> FastAPI:
     container = container or build_container(get_settings())
     app = FastAPI(title="DSA - Daily Standup Assistant", version="0.1.0")
     app.state.container = container
 
+    app.state.auth = auth.AuthState()
+    app.add_middleware(auth.DashboardGuard)
+    app.add_middleware(GZipMiddleware, minimum_size=1000)  # matters over a slow tunnel
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(container.settings.cors_origins),
@@ -54,11 +69,11 @@ def create_app(container: Container | None = None) -> FastAPI:
             "simulation_enabled": s.enable_simulation,
         }
 
-    for router in (participants.router, jira.router, meetings.router, meetings.ws_router, reports.router):
+    for router in (participants.router, jira.router, meetings.router, meetings.ws_router, reports.router, room.router, room.ws_router, auth.router):
         app.include_router(router)
     # Mounted last so /api and /ws take priority over static files.
     if _DASHBOARD.is_dir():
-        app.mount("/", StaticFiles(directory=_DASHBOARD, html=True), name="dashboard")
+        app.mount("/", _CachedFiles(directory=_DASHBOARD, html=True), name="dashboard")
     return app
 
 

@@ -21,6 +21,7 @@ import {
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import PersonAddOutlinedIcon from '@mui/icons-material/PersonAddOutlined';
 import CloudDoneOutlinedIcon from '@mui/icons-material/CloudDoneOutlined';
 import HeadsetMicOutlinedIcon from '@mui/icons-material/HeadsetMicOutlined';
@@ -87,6 +88,8 @@ export function SettingsPage({ health }: Props) {
   const [email, setEmail] = useState('');
   const [jiraAccountId, setJiraAccountId] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const load = async () => {
     try {
@@ -100,28 +103,38 @@ export function SettingsPage({ health }: Props) {
     void load();
   }, []);
 
-  const handleAdd = async () => {
-    if (!name.trim()) return;
+  const fillForm = (p: Participant | null) => {
+    setEditingId(p?.id ?? null);
+    setName(p?.display_name ?? '');
+    setEmail(p?.email ?? '');
+    setJiraAccountId(p?.jira_account_id ?? '');
+  };
+
+  const handleSave = async () => {
+    if (!name.trim() || saving) return;
     setError(null);
+    setSaving(true);
     try {
-      await api.createParticipant({
+      const details = {
         display_name: name.trim(),
         email: email.trim() || null,
         jira_account_id: jiraAccountId.trim() || null,
-      });
-      setName('');
-      setEmail('');
-      setJiraAccountId('');
+      };
+      if (editingId === null) await api.createParticipant(details);
+      else await api.updateParticipant(editingId, details);
+      fillForm(null);
       await load();
     } catch (e) {
       setError((e as Error).message);
     }
+    setSaving(false);
   };
 
   const handleDelete = async (id: number) => {
     setError(null);
     try {
       await api.deleteParticipant(id);
+      if (id === editingId) fillForm(null);
       await load();
     } catch (e) {
       setError((e as Error).message);
@@ -226,18 +239,25 @@ export function SettingsPage({ health }: Props) {
                     value={jiraAccountId}
                     onChange={(e) => setJiraAccountId(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') void handleAdd();
+                      if (e.key === 'Enter') void handleSave();
                     }}
                   />
                   <Button
                     variant="contained"
-                    startIcon={<PersonAddOutlinedIcon />}
+                    startIcon={editingId === null ? <PersonAddOutlinedIcon /> : undefined}
+                    loading={saving}
+                    loadingPosition="start"
                     disabled={!name.trim()}
-                    onClick={handleAdd}
+                    onClick={() => void handleSave()}
                     sx={{ flexShrink: 0, px: 2.25 }}
                   >
-                    Add
+                    {editingId === null ? 'Add' : 'Save'}
                   </Button>
+                  {editingId !== null && (
+                    <Button onClick={() => fillForm(null)} sx={{ flexShrink: 0 }}>
+                      Cancel
+                    </Button>
+                  )}
                 </Stack>
               </Box>
 
@@ -302,6 +322,11 @@ export function SettingsPage({ health }: Props) {
                             )}
                           </TableCell>
                           <TableCell align="right">
+                            <Tooltip title="Edit participant">
+                              <IconButton size="small" aria-label={`Edit ${p.display_name}`} onClick={() => fillForm(p)}>
+                                <EditOutlinedIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
                             <Tooltip title="Remove participant">
                               <IconButton
                                 size="small"

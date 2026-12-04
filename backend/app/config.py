@@ -47,6 +47,15 @@ class Settings:
     cors_origins: tuple[str, ...]
     recall_api_key: str = ""
     recall_region: str = ""
+    recall_webhook_url: str = ""
+    webhook_token: str = ""
+    stt_model: str = "whisper-large-v3-turbo"
+    tts_model: str = "canopylabs/orpheus-v1-english"
+    tts_voice: str = "hannah"
+    admin_password: str = ""  # dashboard login; see app/auth.py
+    user_passwords: str = ""  # "Name=password;Name=password" for the meeting room
+    host_user: str = ""  # empty: the first person into the room is the host
+    room_code: str = ""  # one code for everyone; a DSA_USERS entry overrides it for that person
 
     @property
     def jira_configured(self) -> bool:
@@ -75,4 +84,14 @@ def get_settings() -> Settings:
         # When both are set, Recall.ai is used to join meetings instead of the .NET adapter.
         recall_api_key=os.environ.get("RECALL_API_KEY", "").strip(),
         recall_region=os.environ.get("RECALL_REGION", "").strip(),
+        # Public address of the listener (app/listener.py). When set, the bot also hears the meeting.
+        recall_webhook_url=os.environ.get("RECALL_WEBHOOK_URL", "").strip().rstrip("/"),
+        webhook_token=os.environ.get("DSA_WEBHOOK_TOKEN", "").strip(),
+        stt_model=os.environ.get("DSA_STT_MODEL", "whisper-large-v3-turbo").strip(),
+        tts_model=os.environ.get("DSA_TTS_MODEL", "canopylabs/orpheus-v1-english").strip(),
+        tts_voice=os.environ.get("DSA_TTS_VOICE", "hannah").strip(),
+        admin_password=os.environ.get("DSA_ADMIN_PASSWORD", "").strip(),
+        user_passwords=os.environ.get("DSA_USERS", "").strip(),
+        host_user=os.environ.get("DSA_HOST_USER", "").strip(),
+        room_code=os.environ.get("DSA_ROOM_CODE", "").strip(),
     )

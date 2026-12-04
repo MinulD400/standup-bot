@@ -3,13 +3,14 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass, field
 
+from app.agents.conversation_agent import ConversationAgent
 from app.agents.standup_agent import StandupAgent
 
 
 @dataclass
 class StandupSession:
     meeting_id: str
-    agent: StandupAgent
+    agent: StandupAgent | ConversationAgent
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 

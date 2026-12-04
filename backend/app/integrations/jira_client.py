@@ -128,6 +128,10 @@ class JiraClient:
         self._token = api_token
         self._transport = transport
         self._timeout = timeout
+        self._api_url = self._base_url  # replaced when the token turns out to be a scoped one
+        self._address_checked = False
+        # Kept open, so each request does not set up a new secure connection.
+        self._http = httpx.Client(transport=transport, timeout=timeout)
 
     @property
     def configured(self) -> bool:
@@ -136,22 +140,57 @@ class JiraClient:
     def _request(self, method: str, path: str, **kwargs: Any) -> Any:
         if not self.configured:
             raise JiraNotConfigured("Jira is not configured (set JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN).")
-        try:
-            with httpx.Client(
-                base_url=self._base_url,
-                auth=(self._email, self._token),
-                headers={"Accept": "application/json"},
-                transport=self._transport,
-                timeout=self._timeout,
-            ) as client:
-                response = client.request(method, path, **kwargs)
-        except httpx.HTTPError as exc:
-            raise JiraError(f"Could not reach Jira: {exc}") from exc
+        response = self._send(method, path, **kwargs)
+        # "Scoped" API tokens work only through api.atlassian.com. The site address treats them as anonymous,
+        # answering 401, or 404 for a ticket.
+        on_site = self._api_url == self._base_url and self._base_url.endswith(".atlassian.net")
+        if on_site and response.status_code in (401, 404):
+            gateway = self._gateway_url()
+            if gateway:
+                self._api_url = gateway
+                retried = self._send(method, path, **kwargs)
+                if retried.status_code == 401:
+                    self._api_url = self._base_url
+                else:
+                    response = retried
+        # A search sent to the site address with a scoped token answers 200 with nothing in it. When that
+        # happens, make one call that does fail there, and repeat the search if it moved us to the gateway.
+        empty = path.endswith(("/search", "/search/jql")) and response.status_code == 200 and (
+            response.content.strip() == b"[]" or b'"issues":[]' in response.content.replace(b" ", b"")
+        )
+        if empty and not self._address_checked and self._api_url == self._base_url and self._base_url.endswith(".atlassian.net"):
+            self._address_checked = True
+            try:
+                self._request("GET", "/rest/api/3/myself")
+            except JiraError:
+                self._address_checked = False  # try again next time
+            if self._api_url != self._base_url:
+                response = self._send(method, path, **kwargs)
         if response.status_code == 404:
             raise JiraNotFound("Jira resource not found.")
         if response.status_code >= 400:
             raise JiraError(f"Jira returned HTTP {response.status_code}.")
         return response.json() if response.content else {}
+
+    def _gateway_url(self) -> str | None:
+        try:
+            with httpx.Client(transport=self._transport, timeout=self._timeout) as client:
+                cloud_id = client.get(f"{self._base_url}/_edge/tenant_info").json()["cloudId"]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
+        return f"https://api.atlassian.com/ex/jira/{cloud_id}"
+
+    def _send(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        try:
+            return self._http.request(
+                method,
+                self._api_url + path,
+                auth=(self._email, self._token),
+                headers={"Accept": "application/json"},
+                **kwargs,
+            )
+        except httpx.HTTPError as exc:
+            raise JiraError(f"Could not reach Jira: {exc}") from exc
 
     def _search(self, jql: str, max_results: int) -> list[JiraIssue]:
         data = self._request(
@@ -166,6 +205,25 @@ class JiraClient:
             raise JiraError("Invalid Jira account id.")
         jql = f'assignee = "{account_id}" AND statusCategory != Done ORDER BY updated DESC'
         return self._search(jql, max_results)
+
+    def get_recently_done(self, account_id: str) -> list[JiraIssue]:
+        if not _ACCOUNT_ID.match(account_id or ""):
+            raise JiraError("Invalid Jira account id.")
+        return self._search(f'assignee = "{account_id}" AND statusCategory = Done AND updated >= -3d', 10)
+
+    def find_account_id(self, name: str) -> str | None:
+        """The account of the one Jira user whose name matches; None when there is no single match."""
+        wanted = set(name.lower().split())
+        if not wanted:
+            return None
+        users = self._request("GET", "/rest/api/3/user/search", params={"query": name, "maxResults": 20})
+        matches = []
+        for user in users if isinstance(users, list) else []:
+            words = set(str(user.get("displayName", "")).lower().split())
+            if user.get("active") and user.get("accountType") == "atlassian" and words:
+                if wanted <= words or words <= wanted:
+                    matches.append(user.get("accountId"))
+        return matches[0] if len(matches) == 1 else None
 
     def get_issue(self, issue_key: str) -> JiraIssue:
         key = (issue_key or "").strip().upper()

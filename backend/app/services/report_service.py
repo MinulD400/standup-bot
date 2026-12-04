@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agents.progress import step
 from app.models.models import Meeting, Report
 from app.schemas.api import ReportListItem
 from app.schemas.report import ApprovedReport, ParticipantSummary, ReportBlocker
@@ -82,6 +83,11 @@ def approve(container: Container, db: Session, meeting: Meeting, approved_by: st
     if session is None:
         raise ConflictError("There is no standup data to approve (the session has not run, or it expired).")
     report = build_report(meeting, list(session.agent.updates.values()), approved_by, notes)
+    if container.writer is not None:
+        step("Writing the team summary")
+        report.summary_document = container.writer.summarise(
+            report.model_dump(mode="json", include={"title", "date", "participants", "blockers", "action_items"})
+        )
     if container.settings.persist_reports:
         report.persisted = True
         db.add(Report(id=report.id, meeting_id=meeting.id, approved_by=approved_by, approved_at=report.approved_at,

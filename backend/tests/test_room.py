@@ -1,0 +1,104 @@
+import httpx
+from fastapi.testclient import TestClient
+
+from app.integrations.stt import Transcriber
+from app.integrations.tts_groq import Voice
+from app.main import create_app
+from tests.conftest import make_container
+
+
+class FakeModel:
+    def chat_json(self, messages):
+        name = messages[0]["content"].split("check-in with ")[1].split(".")[0]
+        bye = "goodbye" in messages[-1]["content"]
+        return {"say": f"Bye {name}." if bye else f"Hello {name}.", "end": bye}
+
+
+def test_one_room_only_host_starts_and_people_take_turns():
+    container = make_container()
+    container.writer = FakeModel()
+    container.transcriber = Transcriber(
+        "key", "http://stt.invalid/v1", "whisper",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"text": "That is all, goodbye."})),
+    )
+    with TestClient(create_app(container)) as client:
+        tokens = []
+        for name in ("Ann", "Bob"):
+            person = client.post("/api/participants", json={"display_name": name}).json()
+            joined = client.post("/api/room/join", json={"participant_id": person["id"]}).json()
+            tokens.append({"X-Room-Token": joined["token"]})
+        host, guest = tokens
+
+        taken = client.post("/api/room/join", json={"participant_id": person["id"]})
+        assert taken.status_code == 409  # Bob is active, so nobody else can take the name
+
+        assert [m["name"] for m in client.get("/api/room", headers=guest).json()["members"]] == ["Ann", "Bob"]
+        assert client.post("/api/room/start", headers=guest).status_code == 403
+        assert client.post("/api/room/start", headers=host).json()["speaker"] == "Ann"
+
+        with client.websocket_connect("/ws/room") as live:
+            live.send_json({"token": guest["X-Room-Token"]})
+            assert live.receive_json()["room"]["speaker"] == "Ann"
+            live.send_json({"type": "talking"})
+            members = live.receive_json()["room"]["members"]
+            assert members[1]["talking"] is True
+
+            with client.websocket_connect("/ws/room") as other:  # voice set-up is passed to one person
+                other.send_json({"token": host["X-Room-Token"]})
+                other.send_json({"type": "signal", "to": members[1]["id"], "data": {"candidate": "c"}})
+                message = live.receive_json()
+                while message["type"] != "signal":
+                    message = live.receive_json()
+                assert message == {"type": "signal", "from": members[0]["id"], "data": {"candidate": "c"}}
+
+        audio = {"Content-Type": "audio/webm"}
+        assert client.post("/api/room/listen", content=b"a", headers={**guest, **audio}).status_code == 409
+        first = {**host, **audio, "X-Clip-Id": "clip-1"}
+        client.post("/api/room/listen", content=b"a", headers=first)
+        assert client.post("/api/room/listen", content=b"a", headers=first).status_code == 200  # retry, counted once
+        view = client.get("/api/room", headers=guest).json()
+        assert view["speaker"] == "Bob" and "Hello Bob." in view["line"]
+
+        client.post("/api/room/listen", content=b"a", headers={**guest, **audio})
+        assert client.get("/api/room", headers=host).json()["phase"] == "done"
+
+
+def test_repeated_join_from_one_tab_keeps_the_same_session():
+    with TestClient(create_app(make_container())) as client:
+        person = client.post("/api/participants", json={"display_name": "Ann"}).json()
+        body = {"participant_id": person["id"], "client_id": "tab-1"}
+        first = client.post("/api/room/join", json=body).json()["token"]
+        # A slow first try that arrives after its retry must not put the tab out of the room.
+        assert client.post("/api/room/join", json=body).json()["token"] == first
+        assert client.get("/api/room", headers={"X-Room-Token": first}).status_code == 200
+
+
+def test_refused_natural_voice_is_asked_once_and_is_not_an_error():
+    asked = []
+
+    def refuse(request):
+        asked.append(request)
+        return httpx.Response(400, json={"error": "terms"})
+
+    container = make_container()
+    container.voice = Voice("key", "http://tts.invalid/v1", "model", "voice", transport=httpx.MockTransport(refuse))
+    app = create_app(container)
+    with TestClient(app) as client:
+        person = client.post("/api/participants", json={"display_name": "Ann"}).json()
+        token = client.post("/api/room/join", json={"participant_id": person["id"]}).json()["token"]
+        app.state.room.line = "Hello Ann."
+        for _ in range(3):
+            res = client.post("/api/room/speak", json={"text": "Hello Ann."}, headers={"X-Room-Token": token})
+            assert res.status_code == 204
+        assert len(asked) == 1
+
+
+def test_room_shows_each_step_of_a_reply():
+    container = make_container()
+    container.writer = FakeModel()
+    with TestClient(create_app(container)) as client:
+        person = client.post("/api/participants", json={"display_name": "Ann"}).json()
+        token = client.post("/api/room/join", json={"participant_id": person["id"]}).json()["token"]
+        view = client.post("/api/room/start", headers={"X-Room-Token": token}).json()
+        assert "AI is preparing the reply" in [s["text"] for s in view["steps"]]
+        assert all(s["seconds"] is not None for s in view["steps"])  # nothing is left spinning

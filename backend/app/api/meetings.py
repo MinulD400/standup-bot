@@ -71,6 +71,26 @@ def simulate_utterance(
     return turn
 
 
+@router.post("/{meeting_id}/heard", response_model=UtteranceOut, dependencies=[Depends(require_adapter_key)])
+def heard_in_meeting(
+    meeting_id: str, data: UtteranceIn, container: Container = Depends(get_container), db: Session = Depends(get_db)
+):
+    """Called by the listener with one finished turn of speech; the reply is spoken in the meeting."""
+    meeting = svc.get_meeting(db, meeting_id)
+    session = container.sessions.get(meeting_id)
+    # With a single participant their Teams display name need not match the name in the app.
+    alone = session is not None and len(session.agent.participants) == 1
+    svc.publish_turn(container, meeting.id, "thinking")
+    turn = svc.handle_utterance(container, db, meeting, None if alone else data.speaker, data.text)
+    svc.speak_turn(container, meeting, turn)
+    return turn
+
+
+@router.post("/{meeting_id}/user-speaking", status_code=204, dependencies=[Depends(require_adapter_key)])
+def user_speaking(meeting_id: str, container: Container = Depends(get_container), db: Session = Depends(get_db)):
+    svc.user_started_speaking(container, svc.get_meeting(db, meeting_id))
+
+
 @router.post("/{meeting_id}/adapter-events", response_model=MeetingOut, dependencies=[Depends(require_adapter_key)])
 def adapter_event(
     meeting_id: str, data: AdapterEventIn, container: Container = Depends(get_container), db: Session = Depends(get_db)

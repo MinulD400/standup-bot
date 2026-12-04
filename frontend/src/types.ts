@@ -143,4 +143,5 @@ export interface ApprovedReport {
   action_items: string[];
   organiser_notes: string | null;
   persisted: boolean;
+  summary_document?: string | null;
 }

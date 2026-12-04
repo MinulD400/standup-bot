@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import {
   AppBar,
   Box,
+  Button,
   Drawer,
   IconButton,
   List,
@@ -241,6 +242,9 @@ export function Layout({ page, onNavigate, health, children }: Props) {
             );
           })}
         </List>
+        <Button fullWidth variant="contained" href="/#portal" startIcon={<GraphicEqIcon />} sx={{ mt: 2 }}>
+          Open Standup Room
+        </Button>
       </Box>
 
       {/* Sidebar Footer: System Health */}

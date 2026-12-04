@@ -6,7 +6,9 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.agents.conversation_agent import ConversationAgent
 from app.agents.standup_agent import StandupAgent
+from app.agents.team_agent import TeamAgent
 from app.integrations.teams_client import AdapterError, AdapterNotConfigured
 from app.models.models import Meeting, Participant
 from app.schemas.api import AdapterEventIn, MeetingCreate
@@ -52,6 +54,9 @@ def session_snapshot(container: Container, meeting_id: str) -> dict | None:
 def request_join(container: Container, db: Session, meeting: Meeting) -> Meeting:
     if not meeting.join_url:
         raise ConflictError("This meeting has no Teams join URL.")
+    if meeting.status == "joining":
+        # A second request would send a second bot and lose track of the first.
+        raise ConflictError("A bot has already been asked to join. Create a new session to send another.")
     try:
         result = container.adapter.request_join(meeting.id, meeting.join_url)
     except AdapterNotConfigured as exc:
@@ -87,9 +92,18 @@ def start_session(container: Container, db: Session, meeting: Meeting) -> AgentT
     def on_event(kind: str, payload: dict) -> None:
         container.hub.publish(meeting.id, {"type": kind, **payload})
 
-    agent = StandupAgent(participants, container.jira, container.extractor, on_event=on_event)
+    # Without a Teams link the AI leads, one person at a time. Teams meetings keep the fixed questions.
+    if container.writer is not None and participants and not meeting.join_url:
+        agent = (
+            ConversationAgent(participants[0], container.jira, container.writer, on_event=on_event)
+            if len(participants) == 1
+            else TeamAgent(participants, container.jira, container.writer, on_event=on_event)
+        )
+        turn = agent.begin()
+    else:
+        agent = StandupAgent(participants, container.jira, container.extractor, on_event=on_event)
+        turn = _word(container, agent.begin())
     container.sessions.put(StandupSession(meeting_id=meeting.id, agent=agent))
-    turn = agent.begin()
     meeting.status = "live"
     meeting.started_at = meeting.started_at or datetime.now(timezone.utc)
     db.commit()
@@ -104,12 +118,43 @@ def handle_utterance(container: Container, db: Session, meeting: Meeting, speake
         raise ConflictError("The standup has not been started for this meeting.")
     with session.lock:
         turn = session.agent.handle_utterance(speaker, text)
+    if not isinstance(session.agent, (ConversationAgent, TeamAgent)):  # its words already come from the AI
+        turn = _word(container, turn, heard=text)
+    _complete_if_over(container, db, meeting, turn)
+    return turn
+
+
+def skip_current(container: Container, db: Session, meeting: Meeting) -> AgentTurn:
+    """Move past the person whose turn it is."""
+    session = container.sessions.get(meeting.id)
+    if session is None:
+        raise ConflictError("The standup has not been started for this meeting.")
+    with session.lock:
+        agent = session.agent
+        if isinstance(agent, TeamAgent):
+            turn = agent.skip()
+        elif isinstance(agent, ConversationAgent):  # only one person, so skipping them ends it
+            agent.updates[agent.current.display_name].skipped = True
+            turn = agent.handle_utterance(None, "goodbye")
+        else:
+            turn = agent.handle_utterance(None, "skip")
+    _complete_if_over(container, db, meeting, turn)
+    return turn
+
+
+def _complete_if_over(container: Container, db: Session, meeting: Meeting, turn: AgentTurn) -> None:
     if turn.state == ConversationState.SESSION_COMPLETE and meeting.status != "completed":
         meeting.status = "completed"
         meeting.ended_at = datetime.now(timezone.utc)
         db.commit()
         container.hub.publish(meeting.id, {"type": "meeting_status", "status": meeting.status})
-    return turn
+
+
+def _word(container: Container, turn: AgentTurn, heard: str | None = None) -> AgentTurn:
+    """Let the AI model phrase the next line, when one is configured."""
+    if container.writer is None or not turn.say:
+        return turn
+    return turn.model_copy(update={"say": container.writer.say(turn.say, heard)})
 
 
 def speak_turn(container: Container, meeting: Meeting, turn: AgentTurn) -> None:
@@ -123,6 +168,25 @@ def _speak_if_connected(container: Container, meeting: Meeting, turn: AgentTurn)
         container.adapter.speak(meeting.adapter_call_id, turn.say)
     except (AdapterError, AdapterNotConfigured) as exc:
         log.warning("Could not speak through the Teams adapter: %s", exc)
+        publish_turn(container, meeting.id, "silent", turn.say)
+    else:
+        publish_turn(container, meeting.id, "bot", turn.say)
+
+
+def publish_turn(container: Container, meeting_id: str, who: str, text: str | None = None) -> None:
+    """Tell the dashboard whose turn it is. Only the assistant's own lines are ever included."""
+    container.hub.publish(meeting_id, {"type": "turn", "who": who, "text": text})
+
+
+def user_started_speaking(container: Container, meeting: Meeting) -> None:
+    """Stop the bot so it does not talk over the participant."""
+    publish_turn(container, meeting.id, "user")
+    stop = getattr(container.adapter, "stop_speaking", None)
+    if stop and meeting.adapter_call_id and container.adapter.configured:
+        try:
+            stop(meeting.adapter_call_id)
+        except (AdapterError, AdapterNotConfigured) as exc:
+            log.warning("Could not stop the bot's audio: %s", exc)
 
 
 def get_updates(container: Container, meeting_id: str) -> list[ParticipantUpdate]:

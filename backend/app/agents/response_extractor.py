@@ -9,6 +9,7 @@ Both return structured items only. Jira verification happens afterwards in the a
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Iterable, Protocol
 
@@ -138,6 +139,17 @@ class LLMResponseExtractor:
         self._transport = transport
 
     def _complete_json(self, instruction: str, text: str) -> dict:
+        try:
+            return self._request_json(instruction, text)
+        except Exception as exc:
+            # Log the kind of failure only, never what the participant said.
+            status = getattr(getattr(exc, "response", None), "status_code", "")
+            logging.getLogger("dsa.llm").warning(
+                "AI extraction failed (%s %s); using rules.", type(exc).__name__, status
+            )
+            raise
+
+    def _request_json(self, instruction: str, text: str) -> dict:
         with httpx.Client(timeout=30.0, transport=self._transport) as client:
             response = client.post(
                 f"{self._base_url}/chat/completions",

@@ -37,3 +37,4 @@ class ApprovedReport(BaseModel):
     action_items: list[str]
     organiser_notes: str | None = None
     persisted: bool = False
+    summary_document: str | None = None  # Markdown written by the AI model, when configured
