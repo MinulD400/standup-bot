@@ -408,6 +408,13 @@ export function PortalPage({ roomName }: { roomName: string }) {
     });
   }, [room?.seq]);
 
+  // Hang up by itself once the closing words have been heard.
+  useEffect(() => {
+    if (room?.phase !== 'done' || speaking || announcing || played !== room.seq) return;
+    leave();
+    setError('The call has ended. Thank you.');
+  }, [room?.phase, speaking, announcing, played]);
+
   // Open the microphone only on your own turn, after the assistant has finished.
   const myTurn = Boolean(
     room && room.phase === 'running' && room.you.your_turn && !room.busy && !speaking && !announcing && !sending && played === room.seq
@@ -424,7 +431,9 @@ export function PortalPage({ roomName }: { roomName: string }) {
     const seq = startedSeq.current;
     stopRecording(false);
     setSpeaking(true);
-    void say(tokenRef.current, line.current).then(() => {
+    // A short nudge, not the whole question again.
+    const nudge = repeats.current === 1 ? "Sorry, I didn't catch that." : 'Take your time. Just say it when you are ready.';
+    void browserSay(nudge).then(() => {
       if (startedSeq.current === seq) setSpeaking(false);
     });
   }

@@ -12,6 +12,7 @@ held in memory only while the check-in runs and is cleared when it ends.
 from __future__ import annotations
 
 import json
+import json
 import logging
 import re
 import time
@@ -36,19 +37,34 @@ from app.schemas.standup import (
 log = logging.getLogger("dsa.llm")
 S = ConversationState
 
-_GOODBYE = re.compile(r"\b(good\s?bye|bye(\W*bye)?|see (you|ya)( later| tomorrow)?)\W*$", re.I)
+_GOODBYE = re.compile(r"\b(good\s?bye|bye(\W*bye)?|see (you|ya)( later| tomorrow)?|hang\s?(this |the )?(call )?up(\s+(this|the) call)?"
+                      r"|(stop|end|cut|drop) (this |the )?(call|meeting|standup))(\W+(please|now|thanks|thank you))*\W*$", re.I)
 # Ticket data this recent is used as it is, so most replies do not wait for Jira.
 FRESH_SECONDS = 60
 # Data loaded ahead for the next person is loaded again after this, so it is still fresh at their turn.
 PREPARE_AGAIN_SECONDS = 30
 _ASKS_AGAIN = re.compile(r"\b(check|refresh|update[ds]?|moved|changed|again)\b", re.I)
+MAX_ANSWERS = 12  # then the check-in closes, so it can never go round for ever
+MAX_FAILURES = 3  # replies in a row the model could not give
+_SORRY = (
+    "Sorry, I missed that. Could you put it another way?",
+    "I didn't quite get that one. Which ticket do you mean?",
+    "One more time, please? A short sentence is perfect.",
+)
 _CLAIMS = {"done": "Done", "in_review": "In Review", "in_progress": "In Progress"}
 
 _PROMPT = """You are DSA, an AI standup assistant having a spoken one-to-one check-in with {name}.
 
-Find out: what they did since the last standup, what they will do today, and anything blocking them.
-Talk like a helpful colleague: react to what they actually said, answer their questions, and ask a
-specific follow-up when something is vague. Ask one thing at a time. At most 60 words, plain speech.
+Sound like a friendly human colleague on a call: short sentences, contractions, a brief natural reaction,
+then one question. Never open two replies the same way and never repeat a sentence you already said.
+
+Work like a project manager, in this order, and move on as soon as a point is answered:
+1. Finished work from the last sprint (Done tickets): confirm it, and ask them to add whatever is marked missing.
+2. Current work: its status must be In Progress. If it is not, ask them to move it.
+3. Any blockers? Then close.
+If what they say is unclear or could mean two things, ask them to clarify, naming what you did understand.
+If they talk about something other than project work, say kindly that you are only built for project
+updates, then return to your question. Never ask the same question more than twice.
 
 JIRA (read just now, and the only source of truth about tickets):
 {jira}
@@ -58,6 +74,7 @@ Ticket rules:
   which ticket they mean, or an id does not exist, say so and ask.
 - When what they say disagrees with the Jira status, tell them both and ask which is right.
 - Ask about assigned tickets they have not mentioned, using the ticket id and title.
+- Time is never logged on a story or epic. If they worked on one, ask which task or sub-task it was.
 - Never invent a ticket, title or status. To read a ticket that is not listed above, put its id in
   "check_keys".
 - You cannot change Jira. Never say you updated anything.
@@ -109,6 +126,8 @@ class ConversationAgent:
         self._issues: dict[str, JiraIssue | None] = {}  # None: Jira has no such ticket
         self._history: list[dict[str, str]] = []
         self._refreshed_at: float | None = None
+        self._failures = 0
+        self._answers = 0
 
     # ------------------------------------------------------------------ same interface as StandupAgent
     @property
@@ -154,7 +173,7 @@ class ConversationAgent:
         say = str((reply or {}).get("say") or "").strip() or (
             f"Hi {self._person.display_name.split()[0]}, what have you been working on since the last standup?"
         )
-        self._history.append({"role": "assistant", "content": say})
+        self._remember(say)
         self._emit_state()
         return self._turn(say)
 
@@ -182,8 +201,19 @@ class ConversationAgent:
         say = str((reply or {}).get("say") or "").strip()
         if goodbye or (reply or {}).get("end") is True:
             return self._finish(say or "Goodbye, have a good day.")
-        say = say or "Sorry, I had trouble with that. Could you say it again?"
-        self._history.append({"role": "assistant", "content": say})
+        self._answers += 1
+        self._failures = 0 if say else self._failures + 1
+        if self._failures >= MAX_FAILURES:
+            return self._finish("I am having trouble replying, so I will stop here. "
+                                "Please check your update in the report. Goodbye.")
+        if self._answers >= MAX_ANSWERS:
+            return self._finish("Thanks, that is all the time we have. Please check your update in the report. Goodbye.")
+        say = say or _SORRY[self._answers % len(_SORRY)]
+        # A wrong ticket id is always pointed out, whatever the model answered.
+        wrong = [k for k in mentioned if k in self._issues and self._issues[k] is None and k not in say]
+        if wrong:
+            say = f"I cannot find {', '.join(wrong)} in Jira, so please check the number. {say}"
+        self._remember(say)
         self._emit_state()
         return self._turn(say)
 
@@ -262,21 +292,33 @@ class ConversationAgent:
                 lines.append(f"- {key}: DOES NOT EXIST in Jira")
             else:
                 owner = "assigned to them" if key in self._assigned else f"assigned to {issue.assignee or 'nobody'}"
-                lines.append(f"- {key} | {issue.status} | {owner} | {issue.summary}")
+                line = f"- {key} | {issue.issue_type or 'Ticket'} | {issue.status} | {owner} | {issue.summary}"
+                if issue.missing():
+                    line += f" | missing: {', '.join(issue.missing())}"
+                lines.append(line)
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ model and notes
+    def _remember(self, say: str) -> None:
+        # Kept in the JSON shape the model must answer in: given plain text, it starts replying in plain text.
+        self._history.append({"role": "assistant", "content": json.dumps({"say": say})})
+
     def _ask_model(self) -> dict | None:
         system = _PROMPT.format(name=self._person.display_name, jira=self._jira_text())
         step("AI is preparing the reply")
-        try:
-            reply = self._model.chat_json([{"role": "system", "content": system}, *self._history[-30:]])
-            return reply if isinstance(reply, dict) else None
-        except Exception as exc:  # never let the model break the check-in
-            status = getattr(getattr(exc, "response", None), "status_code", "")
-            result("the AI did not answer")
-            log.warning("AI conversation failed (%s %s %s).", type(exc).__name__, status, _error_code(exc))
-            return None
+        messages = [{"role": "system", "content": system}, *self._history[-30:]]
+        for attempt in (1, 2):
+            try:
+                reply = self._model.chat_json(messages)
+                return reply if isinstance(reply, dict) else None
+            except Exception as exc:  # never let the model break the check-in
+                status = getattr(getattr(exc, "response", None), "status_code", "")
+                code = _error_code(exc)
+                log.warning("AI conversation failed (%s %s %s).", type(exc).__name__, status, code)
+                if attempt == 2 or code != "json_validate_failed":  # an invalid reply is worth one more try
+                    break
+        result("the AI did not answer")
+        return None
 
     @staticmethod
     def _keys(raw: Any) -> list[str]:
@@ -322,6 +364,8 @@ class ConversationAgent:
             item.note = f"{item.issue_key} was not found in Jira."
             return
         item.jira_status, item.jira_summary = issue.status, issue.summary
+        if issue.missing():
+            item.note = f"Missing in Jira: {', '.join(issue.missing())}."
         claimed = getattr(item, "claimed_status", None)
         conflict = (
             not status_matches(claimed, issue) if claimed
@@ -337,10 +381,24 @@ class ConversationAgent:
                 reason=f"{self._person.display_name} reported a different status from Jira.",
             ))
 
+    def _jira_checks(self) -> list[str]:
+        """What this person still has to fix in Jira, worked out from the tickets and not by the model."""
+        checks = []
+        today = {i.issue_key for i in self.updates[self._person.display_name].today if i.issue_key}
+        for key, issue in self._issues.items():
+            if issue is None or (key not in self._assigned and key not in today):
+                continue
+            if key in today and issue.status_category != "indeterminate":
+                checks.append(f"{key}: being worked on, but the status is '{issue.status}' and not In Progress")
+            if issue.missing():
+                checks.append(f"{key} ({issue.status}): missing {', '.join(issue.missing())}")
+        return checks
+
     # ------------------------------------------------------------------ turns
     def _finish(self, say: str) -> AgentTurn:
         self.state = S.SESSION_COMPLETE
         self.updates[self._person.display_name].completed = True
+        self.updates[self._person.display_name].jira_checks = self._jira_checks()
         self._history = []
         self._emit_update()
         self._emit_state()

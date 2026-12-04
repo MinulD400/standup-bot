@@ -9,6 +9,9 @@ from tests.conftest import make_container
 
 
 class FakeModel:
+    def summarise(self, notes):
+        return None
+
     def chat_json(self, messages):
         name = messages[0]["content"].split("check-in with ")[1].split(".")[0]
         bye = "goodbye" in messages[-1]["content"]
@@ -121,3 +124,25 @@ def test_words_guessed_over_silence_are_dropped():
 
     assert reply(0.9) == ""
     assert reply(0.05) == "Thank you."
+
+
+def test_a_draft_report_is_ready_when_the_call_ends_and_approval_replaces_it():
+    container = make_container()
+    container.writer = FakeModel()
+    container.transcriber = Transcriber(
+        "key", "http://stt.invalid/v1", "whisper",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"text": "Hang up the call."})),
+    )
+    with TestClient(create_app(container)) as client:
+        person = client.post("/api/participants", json={"display_name": "Ann"}).json()
+        joined = client.post("/api/room/join", json={"participant_id": person["id"]}).json()
+        headers = {"X-Room-Token": joined["token"]}
+        client.post("/api/room/start", headers=headers)
+        client.post("/api/room/listen", content=b"a", headers={**headers, "Content-Type": "audio/webm"})
+        assert client.get("/api/room", headers=headers).json()["phase"] == "done"
+        [draft] = client.get("/api/reports").json()
+        assert draft["title"].startswith("DRAFT")
+        approved = client.post(f"/api/meetings/{draft['meeting_id']}/approve", json={"approved_by": "Boss"})
+        assert approved.status_code < 300, approved.text
+        [final] = client.get("/api/reports").json()
+        assert final["approved_by"] == "Boss"

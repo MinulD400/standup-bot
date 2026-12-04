@@ -13,6 +13,7 @@ from app.integrations.teams_client import AdapterError, AdapterNotConfigured
 from app.models.models import Meeting, Participant
 from app.schemas.api import AdapterEventIn, MeetingCreate
 from app.schemas.standup import AgentTurn, ConversationState, ParticipantRef, ParticipantUpdate
+from app.services import report_service
 from app.services.container import Container
 from app.services.errors import ConflictError, NotFoundError, ServiceUnavailableError
 from app.services.session_service import StandupSession
@@ -148,6 +149,7 @@ def _complete_if_over(container: Container, db: Session, meeting: Meeting, turn:
         meeting.ended_at = datetime.now(timezone.utc)
         db.commit()
         container.hub.publish(meeting.id, {"type": "meeting_status", "status": meeting.status})
+        report_service.save_draft(container, meeting)  # the organiser sees it straight away
 
 
 def _word(container: Container, turn: AgentTurn, heard: str | None = None) -> AgentTurn:

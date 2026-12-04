@@ -62,6 +62,7 @@ class SuggestedJiraUpdate(BaseModel):
 
 
 class ParticipantUpdate(BaseModel):
+    jira_checks: list[str] = Field(default_factory=list)  # tickets still to be fixed in Jira
     participant: str
     yesterday: list[YesterdayItem] = Field(default_factory=list)
     today: list[TodayItem] = Field(default_factory=list)

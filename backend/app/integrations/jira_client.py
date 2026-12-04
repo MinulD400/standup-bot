@@ -5,6 +5,7 @@ integration, switch to OAuth 2.0 (3LO) with minimal scopes and keep tokens on th
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -13,7 +14,12 @@ import httpx
 
 from app.integrations.http import kept_open
 
-ISSUE_FIELDS = ["summary", "status", "assignee", "priority", "description", "updated", "issuetype"]
+# "Start date" is a custom field whose id can differ between Jira sites.
+START_FIELD = os.environ.get("JIRA_START_FIELD", "").strip() or "customfield_10015"
+ISSUE_FIELDS = ["summary", "status", "assignee", "priority", "description", "updated", "issuetype",
+                "labels", "duedate", "timespent", START_FIELD]
+REQUIRED_LABEL = os.environ.get("JIRA_REQUIRED_LABEL", "").strip() or "agentic"  # needed on finished work
+_NO_WORK_LOG = {"story", "epic"}  # time is logged on their tasks and sub-tasks instead
 _ISSUE_KEY = re.compile(r"^[A-Z][A-Z0-9_]+-\d+$")
 _ACCOUNT_ID = re.compile(r"^[A-Za-z0-9:_\-]+$")
 
@@ -41,6 +47,32 @@ class JiraIssue:
     issue_type: str | None = None
     updated: str | None = None
     description: str | None = None
+    labels: tuple[str, ...] = ()
+    start_date: str | None = None
+    due_date: str | None = None
+    time_spent: int = 0  # seconds logged
+
+    @property
+    def takes_work_logs(self) -> bool:
+        return (self.issue_type or "").lower() not in _NO_WORK_LOG
+
+    def missing(self) -> list[str]:
+        """What is still to be filled in: less for current work than for finished work."""
+        if self.status_category == "new":
+            return []
+        done = self.status_category == "done"
+        gaps = []
+        if done and REQUIRED_LABEL.lower() not in (label.lower() for label in self.labels):
+            gaps.append(f"'{REQUIRED_LABEL}' label")
+        if not self.start_date:
+            gaps.append("start date")
+        if not done:
+            return gaps
+        if not self.due_date:
+            gaps.append("end date")
+        if self.takes_work_logs and not self.time_spent:
+            gaps.append("work log")
+        return gaps
 
     def brief(self) -> dict[str, Any]:
         return {
@@ -113,6 +145,10 @@ def _parse_issue(raw: dict[str, Any]) -> JiraIssue:
         issue_type=(fields.get("issuetype") or {}).get("name"),
         updated=fields.get("updated"),
         description=adf_to_text(fields.get("description")) or None,
+        labels=tuple(fields.get("labels") or ()),
+        start_date=fields.get(START_FIELD),
+        due_date=fields.get("duedate"),
+        time_spent=fields.get("timespent") or 0,
     )
 
 
@@ -211,7 +247,7 @@ class JiraClient:
     def get_recently_done(self, account_id: str) -> list[JiraIssue]:
         if not _ACCOUNT_ID.match(account_id or ""):
             raise JiraError("Invalid Jira account id.")
-        return self._search(f'assignee = "{account_id}" AND statusCategory = Done AND updated >= -3d', 10)
+        return self._search(f'assignee = "{account_id}" AND statusCategory = Done AND updated >= -14d', 20)
 
     def find_account_id(self, name: str) -> str | None:
         """The account of the one Jira user whose name matches; None when there is no single match."""

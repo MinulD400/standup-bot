@@ -39,6 +39,7 @@ def summarise_participant(update: ParticipantUpdate) -> ParticipantSummary:
         summary.today_plan.append(line)
         if item.verification == VerificationState.NEEDS_CONFIRMATION:
             summary.needs_confirmation.append(f"{line} (Jira shows {item.jira_status})")
+    summary.needs_confirmation.extend(f"Jira to fix - {check}" for check in update.jira_checks)
     summary.blockers = list(update.blockers)
     summary.suggested_jira_updates = list(update.suggested_jira_updates)
     return summary
@@ -76,6 +77,26 @@ def build_report(meeting: Meeting, updates: list[ParticipantUpdate], approved_by
     )
 
 
+DRAFT = "nobody yet (automatic draft)"
+
+
+def _drop_drafts(container: Container, meeting_id: str) -> None:
+    for report_id, report in list(container.memory_reports.items()):
+        if report.meeting_id == meeting_id and report.approved_by == DRAFT:
+            del container.memory_reports[report_id]
+
+
+def save_draft(container: Container, meeting: Meeting) -> None:
+    """Show the organiser a report as soon as the call ends. Kept in memory only until it is approved."""
+    session = container.sessions.get(meeting.id)
+    if session is None:
+        return
+    report = build_report(meeting, list(session.agent.updates.values()), DRAFT, None)
+    report.title = f"DRAFT: {report.title}"
+    _drop_drafts(container, meeting.id)
+    container.memory_reports[report.id] = report
+
+
 def approve(container: Container, db: Session, meeting: Meeting, approved_by: str, notes: str | None) -> ApprovedReport:
     if meeting.status == "approved":
         raise ConflictError("This meeting has already been approved.")
@@ -83,6 +104,7 @@ def approve(container: Container, db: Session, meeting: Meeting, approved_by: st
     if session is None:
         raise ConflictError("There is no standup data to approve (the session has not run, or it expired).")
     report = build_report(meeting, list(session.agent.updates.values()), approved_by, notes)
+    _drop_drafts(container, meeting.id)
     if container.writer is not None:
         step("Writing the team summary")
         report.summary_document = container.writer.summarise(
