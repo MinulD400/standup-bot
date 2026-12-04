@@ -39,6 +39,8 @@ S = ConversationState
 _GOODBYE = re.compile(r"\b(good\s?bye|bye(\W*bye)?|see (you|ya)( later| tomorrow)?)\W*$", re.I)
 # Ticket data this recent is used as it is, so most replies do not wait for Jira.
 FRESH_SECONDS = 60
+# Data loaded ahead for the next person is loaded again after this, so it is still fresh at their turn.
+PREPARE_AGAIN_SECONDS = 30
 _ASKS_AGAIN = re.compile(r"\b(check|refresh|update[ds]?|moved|changed|again)\b", re.I)
 _CLAIMS = {"done": "Done", "in_review": "In Review", "in_progress": "In Progress"}
 
@@ -122,9 +124,22 @@ class ConversationAgent:
     def known_keys(self) -> list[str]:
         return list(self._assigned)
 
-    def begin(self) -> AgentTurn:
+    def _fresh(self, seconds: float) -> bool:
+        return self._refreshed_at is not None and time.monotonic() - self._refreshed_at <= seconds
+
+    def prepare(self) -> None:
+        """Read this person's tickets before their turn. Safe to call more than once."""
+        if self._fresh(PREPARE_AGAIN_SECONDS):
+            return
         self._find_account()
         self._refresh()
+
+    def begin(self) -> AgentTurn:
+        self._find_account()
+        if self._fresh(FRESH_SECONDS) and self.jira_available:
+            step("Using the Jira tickets read a moment ago")
+        else:
+            self._refresh()
         self.state = S.ASK_YESTERDAY_UPDATE
         self._history = [{"role": "user", "content": "(The check-in has just started. Greet me and begin.)"}]
         reply = self._ask_model()
@@ -140,8 +155,7 @@ class ConversationAgent:
         if self.state in (S.WAITING_FOR_PARTICIPANT, S.SESSION_COMPLETE) or not text:
             return self._turn(None, ignored=True)
         mentioned = find_issue_keys(text, self._assigned)
-        stale = self._refreshed_at is None or time.monotonic() - self._refreshed_at > FRESH_SECONDS
-        if stale or _ASKS_AGAIN.search(text):
+        if not self._fresh(FRESH_SECONDS) or _ASKS_AGAIN.search(text):
             self._refresh(mentioned)
         else:
             step("Using the Jira tickets read a moment ago")

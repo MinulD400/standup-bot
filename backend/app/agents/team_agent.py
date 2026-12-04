@@ -4,11 +4,16 @@ Offers the same interface as StandupAgent, so there is one session and one combi
 """
 from __future__ import annotations
 
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Callable
 
+from app.agents.progress import step
 from app.agents.conversation_agent import ChatModel, ConversationAgent
 from app.integrations.jira_client import JiraSource
 from app.schemas.standup import AgentTurn, ConversationState, ParticipantRef
+
+
+_ahead = ThreadPoolExecutor(max_workers=4, thread_name_prefix="prepare")
 
 
 class TeamAgent:
@@ -29,6 +34,7 @@ class TeamAgent:
         self._agents = [ConversationAgent(p, jira, model, on_event=forward) for p in participants]
         self.updates = {name: u for a in self._agents for name, u in a.updates.items()}
         self._index = 0
+        self._preparing: dict[int, Future] = {}
 
     @property
     def _active(self) -> ConversationAgent | None:
@@ -70,12 +76,14 @@ class TeamAgent:
 
     def begin(self) -> AgentTurn:
         turn = self._agents[0].begin()
+        self._prepare_next()
         self._emit_state()
         return turn
 
     def handle_utterance(self, speaker: str | None, text: str) -> AgentTurn:
         if self._active is None:
             return AgentTurn(state=self.state, ignored=True)
+        self._prepare_next()  # runs while the current reply is being written
         turn = self._active.handle_utterance(speaker, text)
         if turn.complete:
             return self._next(turn.say)
@@ -93,9 +101,22 @@ class TeamAgent:
         if self._active is None:
             self._emit_state()
             return AgentTurn(say=f"{say or ''} That's everyone. Thank you all.".strip(), state=self.state, complete=True)
+        job = self._preparing.pop(self._index, None)
+        if job:
+            if not job.done():
+                step(f"Searching Jira for {self._active.current.display_name}'s tickets")
+            job.exception()  # wait for it; begin() reads again if it failed
         first = self._active.begin()
+        self._prepare_next()
         self._emit_state()
         return first.model_copy(update={"say": f"{say or ''} {first.say}".strip()})
+
+    def _prepare_next(self) -> None:
+        index = self._index + 1
+        if index < len(self._agents):
+            job = self._preparing.get(index)
+            if job is None or job.done():
+                self._preparing[index] = _ahead.submit(self._agents[index].prepare)
 
     def _emit_state(self) -> None:
         if self._on_event:

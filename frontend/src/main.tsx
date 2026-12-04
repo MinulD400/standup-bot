@@ -9,12 +9,14 @@ const onHashChange = (changed: () => void) => {
   return () => window.removeEventListener('hashchange', changed);
 };
 
-// "/#portal" is the meeting room for participants; everything else is the organiser dashboard.
+// "/#portal" (or "/#portal/team-name") is a meeting room for participants; everything else is the organiser dashboard.
 // Switching happens in the page, without downloading it again.
 function Root() {
   const hash = useSyncExternalStore(onHashChange, () => window.location.hash);
-  return hash === '#portal' ? (
-    <PortalPage />
+  const portal = /^#portal(?:\/([^/]*))?$/.exec(hash);
+  const roomName = (portal?.[1] ?? '').toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 40);
+  return portal ? (
+    <PortalPage key={roomName} roomName={roomName} />
   ) : (
     <LoginGate>
       <App />

@@ -11,6 +11,8 @@ from typing import Any, Protocol
 
 import httpx
 
+from app.integrations.http import kept_open
+
 ISSUE_FIELDS = ["summary", "status", "assignee", "priority", "description", "updated", "issuetype"]
 _ISSUE_KEY = re.compile(r"^[A-Z][A-Z0-9_]+-\d+$")
 _ACCOUNT_ID = re.compile(r"^[A-Za-z0-9:_\-]+$")
@@ -131,7 +133,7 @@ class JiraClient:
         self._api_url = self._base_url  # replaced when the token turns out to be a scoped one
         self._address_checked = False
         # Kept open, so each request does not set up a new secure connection.
-        self._http = httpx.Client(transport=transport, timeout=timeout)
+        self._http = kept_open(timeout, transport)
 
     @property
     def configured(self) -> bool:

@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import httpx
 
+from app.integrations.http import kept_open
+
 
 class TranscriptionError(Exception):
     pass
@@ -16,7 +18,7 @@ class Transcriber:
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._model = model
-        self._http = httpx.Client(timeout=60.0, transport=transport)  # kept open between answers
+        self._http = kept_open(60.0, transport)  # kept open between answers
 
     def transcribe(self, audio: bytes, content_type: str, hint: str = "") -> str:
         extension = "mp4" if "mp4" in content_type else "ogg" if "ogg" in content_type else "webm"

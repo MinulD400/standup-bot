@@ -59,6 +59,13 @@ dotnet run
 ```
 Runs on `http://localhost:5100` using `ConsoleMediaPlatform` for local development. For production Microsoft Teams application-hosted media, implement `GraphMediaPlatform.cs` with Azure Bot registration, Microsoft Graph calling permissions + tenant admin consent, and Windows hosting.
 
+## Meeting rooms
+
+- `/#portal` is the main room. `/#portal/team-b` (letters, digits and hyphens) is a separate room, so teams can meet at the same time.
+- `DSA_HOST_USER` hosts the main room only. In other rooms the first person to join is the host.
+- Rooms live in memory: run **one** server process (no `--workers`).
+- For real users, run `npm run build` in `frontend` and let the backend serve it, without `--reload` or the Vite dev server.
+
 ## Key Design & Compliance Safeguards
 
 - **Controlled Conversation State Machine:** `WAITING_FOR_PARTICIPANT` → `ASK_YESTERDAY_UPDATE` → `ASK_TODAY_PLAN` → `ASK_BLOCKERS` → `CONFIRM_UNCLEAR_DETAILS` → `NEXT_PARTICIPANT` → `SESSION_COMPLETE`.

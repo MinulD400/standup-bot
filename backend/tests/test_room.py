@@ -86,7 +86,7 @@ def test_refused_natural_voice_is_asked_once_and_is_not_an_error():
     with TestClient(app) as client:
         person = client.post("/api/participants", json={"display_name": "Ann"}).json()
         token = client.post("/api/room/join", json={"participant_id": person["id"]}).json()["token"]
-        app.state.room.line = "Hello Ann."
+        app.state.rooms["main"].line = "Hello Ann."
         for _ in range(3):
             res = client.post("/api/room/speak", json={"text": "Hello Ann."}, headers={"X-Room-Token": token})
             assert res.status_code == 204

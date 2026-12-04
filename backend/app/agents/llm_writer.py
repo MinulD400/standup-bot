@@ -15,6 +15,8 @@ from typing import Any
 
 import httpx
 
+from app.integrations.http import kept_open
+
 log = logging.getLogger("dsa.llm")
 
 _ISSUE_KEY = re.compile(r"\b[A-Z][A-Z0-9_]+-\d+\b")
@@ -42,22 +44,21 @@ class LLMWriter:
         self._api_key = api_key
         self._model = model
         self._base_url = base_url.rstrip("/")
-        self._transport = transport
-        self._http = httpx.Client(transport=transport)  # kept open between replies
+        self._http = kept_open(45.0, transport)  # kept open between replies
 
     def _complete(self, system: str, user: str) -> str:
-        with httpx.Client(timeout=30.0, transport=self._transport) as client:
-            response = client.post(
-                f"{self._base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {self._api_key}"},
-                json={
-                    "model": self._model,
-                    "temperature": 0.3,
-                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                },
-            )
-            response.raise_for_status()
-            return (response.json()["choices"][0]["message"]["content"] or "").strip()
+        response = self._http.post(
+            f"{self._base_url}/chat/completions",
+            headers={"Authorization": f"Bearer {self._api_key}"},
+            json={
+                "model": self._model,
+                "temperature": 0.3,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            },
+            timeout=30.0,
+        )
+        response.raise_for_status()
+        return (response.json()["choices"][0]["message"]["content"] or "").strip()
 
     def _try(self, system: str, user: str, purpose: str) -> str | None:
         try:

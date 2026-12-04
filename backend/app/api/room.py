@@ -1,15 +1,19 @@
 """The web meeting room: one shared standup that everyone joins; only the host starts it.
 
+Several teams can hold standups at once, each in a named room (/#portal/<name>; /#portal is "main").
 Room state, captions and audio stay in memory. Each browser keeps one WebSocket open for changes.
-With DSA_USERS set, each person joins with their own password. The host is DSA_HOST_USER, or the first to join.
+With DSA_USERS set, each person joins with their own password. The host of the main room is DSA_HOST_USER;
+in other rooms, or when that is empty, it is the first to join.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
@@ -52,6 +56,12 @@ ws_router = APIRouter(tags=["room"])
 MAX_AUDIO_BYTES = 10 * 1024 * 1024
 GONE_AFTER = 90.0  # seconds of silence before someone counts as gone; slow links and hidden tabs pause polling
 IN_USE_FOR = 8.0  # a name heard from this recently cannot be taken over
+MAIN_ROOM = "main"
+MAX_ROOMS = 20
+PIECE_CHARS = 200  # the voice model's limit for one request
+
+_rooms_lock = threading.Lock()
+_voice_jobs = ThreadPoolExecutor(max_workers=6, thread_name_prefix="voice")
 
 
 @dataclass
@@ -68,6 +78,7 @@ class Member:
 
 @dataclass
 class Room:
+    name: str = MAIN_ROOM
     members: dict[str, Member] = field(default_factory=dict)  # token -> member
     meeting_id: str | None = None
     phase: str = "waiting"  # waiting | running | done
@@ -78,6 +89,8 @@ class Room:
     lock: threading.RLock = field(default_factory=threading.RLock)
     answered: list[str] = field(default_factory=list)  # ids of recordings already counted
     voice_off_until: float = 0.0  # set after the voice provider refuses us
+    pending: dict[str, Future] = field(default_factory=dict)  # recordings being worked on
+    clips: dict[str, Future] = field(default_factory=dict)  # audio for the current line, shared by everyone
     steps: list[dict] = field(default_factory=list)  # what the assistant did for the latest request
 
     def prune(self) -> None:
@@ -94,6 +107,7 @@ class Room:
 
     def reset(self) -> None:
         self.meeting_id, self.phase, self.busy, self.line, self.captions = None, "waiting", False, "", []
+        self.clips = {}
         self.steps = []
 
     def member(self, token: str) -> Member:
@@ -107,15 +121,85 @@ class Room:
         if turn.say:
             self.seq += 1
             self.line = turn.say
+            self.clips = {}
             self.captions.append({"who": "Assistant", "text": turn.say})
         if turn.complete:
             self.phase = "done"
 
 
-def get_room(request: Request) -> Room:  # also accepts a WebSocket
-    if not hasattr(request.app.state, "room"):
-        request.app.state.room = Room()
-    return request.app.state.room
+def _rooms(app) -> dict[str, Room]:
+    if not hasattr(app.state, "rooms"):
+        app.state.rooms = {}
+    return app.state.rooms
+
+
+def _find_room(app, token: str) -> Room | None:
+    return next((r for r in list(_rooms(app).values()) if token in r.members), None)
+
+
+def get_room(request: Request, x_room_token: str = Header()) -> Room:
+    room = _find_room(request.app, x_room_token)
+    if room is None:
+        raise HTTPException(status_code=401, detail="You are no longer in the room. Please join again.")
+    return room
+
+
+def _named_host(container: Container, room: Room) -> str:
+    return container.settings.host_user if room.name == MAIN_ROOM else ""
+
+
+def pieces(text: str) -> list[str]:
+    """The line cut for speech. The first sentence goes alone so that the voice can start sooner."""
+    parts: list[str] = []
+    for sentence in re.split(r"(?<=[.!?])\s+", " ".join(text.split())):
+        while sentence:
+            cut = len(sentence)
+            if cut > PIECE_CHARS:
+                space = sentence.rfind(" ", 0, PIECE_CHARS + 1)
+                cut = space if space > 0 else PIECE_CHARS
+            bit, sentence = sentence[:cut], sentence[cut:].lstrip()
+            # Join short sentences, but keep the first piece short (unless it is only a greeting).
+            may_join = bool(parts) and (len(parts) > 1 or len(parts[0]) < 25)
+            if may_join and len(parts[-1]) + 1 + len(bit) <= PIECE_CHARS:
+                parts[-1] += f" {bit}"
+            else:
+                parts.append(bit)
+    return parts
+
+
+def _synthesize(container: Container, room: Room, text: str) -> bytes | None:
+    """None: no natural voice, so the browser speaks."""
+    if time.monotonic() < room.voice_off_until:
+        return None
+    started = time.monotonic()
+    try:
+        audio = container.voice.synthesize(text)
+    except httpx.HTTPError as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", "")
+        # A refusal (key, terms, model) will not fix itself in seconds, so stop asking for a while.
+        if status in (400, 401, 403, 404):
+            room.voice_off_until = time.monotonic() + VOICE_PAUSE
+        log.warning("Natural voice failed (%s %s); the browser will speak.", type(exc).__name__, status)
+        return None
+    log.info("[timing] voice %.1fs", time.monotonic() - started)
+    return audio
+
+
+def _clip(container: Container, room: Room, text: str) -> Future:
+    """The audio for one piece, made once however many browsers ask for it."""
+    with room.lock:
+        job = room.clips.get(text)
+        if job is None:  # a failure is kept too, so one refusal is not repeated by every browser
+            job = room.clips[text] = _voice_jobs.submit(_synthesize, container, room, text)
+        return job
+
+
+def _say(container: Container, room: Room, turn: AgentTurn) -> None:
+    with room.lock:
+        room.say(turn)
+        if turn.say and container.voice is not None:
+            for part in pieces(room.line):  # start now, before any browser asks
+                _clip(container, room, part)
 
 
 @contextmanager
@@ -165,6 +249,7 @@ def _view(container: Container, room: Room, token: str) -> dict:
         "busy": room.busy,
         "seq": room.seq,
         "line": room.line,
+        "parts": pieces(room.line),
         "steps": room.steps,
         "speaker": speaker,
         "captions": room.captions[-40:],
@@ -180,6 +265,7 @@ class JoinIn(BaseModel):
     participant_id: int
     password: str = Field(default="", max_length=200)
     client_id: str = Field(default="", max_length=64)
+    room: str = Field(default="", max_length=40, pattern=r"^[a-z0-9-]*$")
 
 
 @router.get("/config")
@@ -193,7 +279,7 @@ def config(container: Container = Depends(get_container), db: Session = Depends(
 
 @router.post("/join")
 def join(data: JoinIn, request: Request, container: Container = Depends(get_container),
-         room: Room = Depends(get_room), db: Session = Depends(get_db)):
+         db: Session = Depends(get_db)):
     person = db.get(Participant, data.participant_id)
     if person is None or not person.active:
         raise HTTPException(status_code=404, detail="Participant not found.")
@@ -203,7 +289,24 @@ def join(data: JoinIn, request: Request, container: Container = Depends(get_cont
     if (users or code) and not request.app.state.auth.check(person.display_name, data.password, expected):
         log.info("[room] wrong password for %s", person.display_name)
         raise HTTPException(status_code=403, detail="Wrong password.")
-    host_user = container.settings.host_user
+    name = data.room or MAIN_ROOM
+    with _rooms_lock:
+        rooms = _rooms(request.app)
+        for key, other in list(rooms.items()):  # forget rooms that everyone has left
+            with other.lock:
+                other.prune()
+                if key != name and not other.members:
+                    del rooms[key]
+        room = rooms.get(name)
+        if room is None:
+            if len(rooms) >= MAX_ROOMS:
+                raise HTTPException(status_code=429, detail="Too many rooms are open. Try again later.")
+            room = rooms[name] = Room(name)
+        return _enter(container, room, person, data.client_id)
+
+
+def _enter(container: Container, room: Room, person: Participant, client_id: str) -> dict:
+    host_user = _named_host(container, room)
     with room.lock:
         room.prune()
         if room.phase == "done":
@@ -211,7 +314,7 @@ def join(data: JoinIn, request: Request, container: Container = Depends(get_cont
         # A tab that was closed or reloaded may be replaced; one that is still active may not.
         previous = [t for t, m in room.members.items() if m.participant_id == person.id]
         now = time.monotonic()
-        same_tab = bool(data.client_id) and all(room.members[t].client_id == data.client_id for t in previous)
+        same_tab = bool(client_id) and all(room.members[t].client_id == client_id for t in previous)
         if not same_tab and any(now - room.members[t].seen < IN_USE_FOR for t in previous):
             raise HTTPException(status_code=409, detail=f"{person.display_name} is already in the room. Pick your own name.")
         # A repeated or late-arriving join from the same tab keeps the session that tab already has.
@@ -224,8 +327,8 @@ def join(data: JoinIn, request: Request, container: Container = Depends(get_cont
         else:
             host = any(m.host for m in removed) or not any(m.host for m in room.members.values())
         token = secrets.token_urlsafe(24)
-        room.members[token] = Member(person.id, person.display_name, host, client_id=data.client_id)
-        log.info("[room] %s joined%s (%d in room)", person.display_name, " as host" if host else "", len(room.members))
+        room.members[token] = Member(person.id, person.display_name, host, client_id=client_id)
+        log.info("[room %s] %s joined%s (%d in room)", room.name, person.display_name, " as host" if host else "", len(room.members))
     return {"token": token}
 
 
@@ -234,7 +337,7 @@ def state(x_room_token: str = Header(), container: Container = Depends(get_conta
     with room.lock:
         room.member(x_room_token)
         room.prune()
-        if not container.settings.host_user:
+        if not _named_host(container, room):
             room.ensure_host()
         return _view(container, room, x_room_token)
 
@@ -249,7 +352,7 @@ async def live_room(websocket: WebSocket):
     await websocket.accept()
     try:
         token = str((await websocket.receive_json()).get("token", ""))
-        room = get_room(websocket)
+        room = _find_room(websocket.app, token) or Room()  # an empty room answers "gone"
 
         async def receive() -> None:
             while True:
@@ -277,7 +380,7 @@ async def live_room(websocket: WebSocket):
                     else:
                         room.member(token)
                         room.prune()
-                        if not container.settings.host_user:
+                        if not _named_host(container, room):
                             room.ensure_host()
                         view = _view(container, room, token)
                         signals, room.members[token].outbox = room.members[token].outbox, []
@@ -301,7 +404,10 @@ async def live_room(websocket: WebSocket):
 
 
 @router.post("/leave", status_code=204)
-def leave(x_room_token: str = Header(), room: Room = Depends(get_room)):
+def leave(request: Request, x_room_token: str = Header()):
+    room = _find_room(request.app, x_room_token)
+    if room is None:
+        return
     with room.lock:
         gone = room.members.pop(x_room_token, None)
         if gone:
@@ -329,12 +435,13 @@ def start(x_room_token: str = Header(), container: Container = Depends(get_conta
         if room.phase == "running":
             raise HTTPException(status_code=409, detail="The standup has already started.")
         ids = [m.participant_id for m in room.members.values()]
-        meeting = svc.create_meeting(db, MeetingCreate(title="Team standup", participant_ids=ids))
+        title = "Team standup" if room.name == MAIN_ROOM else f"Team standup ({room.name})"
+        meeting = svc.create_meeting(db, MeetingCreate(title=title, participant_ids=ids))
         with _showing_steps(room):
             turn = svc.start_session(container, db, meeting)
         with room.lock:
             room.meeting_id, room.phase, room.captions = meeting.id, "running", []
-            room.say(turn)
+        _say(container, room, turn)
         log.info("[room] %s started the standup; first turn: %s", me.name, turn.current_speaker)
     finally:
         room.busy = False
@@ -351,8 +458,7 @@ def skip(x_room_token: str = Header(), container: Container = Depends(get_contai
         log.info("[room] %s skipped %s", me.name, _speaker(container, room))
         with _showing_steps(room):
             turn = svc.skip_current(container, db, svc.get_meeting(db, room.meeting_id))
-        with room.lock:
-            room.say(turn)
+        _say(container, room, turn)
     finally:
         room.busy = False
     return _view(container, room, x_room_token)
@@ -369,48 +475,69 @@ async def listen(request: Request, x_room_token: str = Header(), container: Cont
     content_type = request.headers.get("content-type", "audio/webm")
     clip_id = request.headers.get("x-clip-id", "")[:80]
 
-    def run():
+    def answer(me: Member) -> dict:
+        session = container.sessions.get(room.meeting_id) if room.meeting_id else None
+        if room.phase != "running" or session is None or _speaker(container, room) != me.name:
+            raise HTTPException(status_code=409, detail="It is not your turn.")
+        with _showing_steps(room):
+            progress.step(f"Converting {me.name}'s speech to text")
+            try:
+                # Naming the speaker's ticket ids helps the recogniser spell them correctly.
+                keys = ", ".join(getattr(session.agent, "known_keys", list)())
+                heard = container.transcriber.transcribe(audio, content_type, f"Daily standup. Jira tickets {keys}.")
+            except TranscriptionError as exc:
+                progress.result("failed")
+                log.warning("%s", exc)
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            if not heard:
+                progress.result("no speech recognised")
+                log.info("[room %s] %s: no speech recognised", room.name, me.name)
+                return {"heard": False}
+            with room.lock:
+                room.captions.append({"who": me.name, "text": heard})  # in memory, for the room's captions
+            try:
+                turn = svc.handle_utterance(container, db, svc.get_meeting(db, room.meeting_id), me.name, heard)
+            except ConflictError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            if clip_id:
+                with room.lock:
+                    room.answered = [*room.answered[-50:], clip_id]
+            _say(container, room, turn)
+        log.info("[room %s] %s answered; next: %s", room.name, me.name, turn.current_speaker or "standup complete")
+        return {"heard": True}
+
+    def run() -> dict:
         with room.lock:
             room.member(x_room_token)
             if clip_id and clip_id in room.answered:  # a retry of a recording that did arrive
-                return {"heard": True, "room": _view(container, room, x_room_token)}
-        me = _claim(room, x_room_token)
+                return {"heard": True}
+            job = room.pending.get(clip_id) if clip_id else None
+            first = job is None
+            if first:
+                me = _claim(room, x_room_token)
+                job = Future()
+                if clip_id:
+                    room.pending[clip_id] = job
+        if not first:  # a retry while we are still working: wait for that result, do not refuse it
+            return job.result(timeout=60)
         try:
-            session = container.sessions.get(room.meeting_id) if room.meeting_id else None
-            if room.phase != "running" or session is None or _speaker(container, room) != me.name:
-                raise HTTPException(status_code=409, detail="It is not your turn.")
-            with _showing_steps(room):
-                progress.step(f"Converting {me.name}'s speech to text")
-                try:
-                    # Naming the speaker's ticket ids helps the recogniser spell them correctly.
-                    keys = ", ".join(getattr(session.agent, "known_keys", list)())
-                    heard = container.transcriber.transcribe(audio, content_type, f"Daily standup. Jira tickets {keys}.")
-                except TranscriptionError as exc:
-                    progress.result("failed")
-                    log.warning("%s", exc)
-                    raise HTTPException(status_code=502, detail=str(exc)) from exc
-                if heard:
-                    with room.lock:
-                        room.captions.append({"who": me.name, "text": heard})  # in memory, for the room's captions
-                    meeting = svc.get_meeting(db, room.meeting_id)
-                    turn = svc.handle_utterance(container, db, meeting, me.name, heard)
-                    with room.lock:
-                        room.say(turn)
-                        if clip_id:
-                            room.answered = [*room.answered[-50:], clip_id]
-                    log.info("[room] %s answered; next: %s", me.name, turn.current_speaker or "standup complete")
-                else:
-                    progress.result("no speech recognised")
-                    log.info("[room] %s: no speech recognised", me.name)
-        except ConflictError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
+            result = answer(me)
+        except BaseException as exc:
+            job.set_exception(exc)
+            raise
+        else:
+            job.set_result(result)
+            return result
         finally:
-            room.busy = False
-        # The new room state goes back with the answer, so the page need not ask for it separately.
-        with room.lock:
-            return {"heard": bool(heard), "room": _view(container, room, x_room_token)}
+            with room.lock:
+                room.busy = False
+                room.pending.pop(clip_id, None)
 
-    return await run_in_threadpool(run)
+    result = await run_in_threadpool(run)
+    with room.lock:  # the new state goes back with the answer, without waiting for the live connection
+        if x_room_token in room.members:
+            result = {**result, "room": _view(container, room, x_room_token)}
+    return result
 
 
 class SpeakIn(BaseModel):
@@ -424,17 +551,8 @@ def speak(data: SpeakIn, x_room_token: str = Header(), container: Container = De
     with room.lock:
         room.member(x_room_token)
     # Only text the assistant has just said, so this is not a general speech service.
-    if data.text not in room.line:
+    if data.text not in room.line and data.text not in pieces(room.line):
         raise HTTPException(status_code=409, detail="The assistant has moved on.")
     # "No content" tells the page to use the browser's voice. It is an expected case, not an error.
-    if container.voice is None or time.monotonic() < room.voice_off_until:
-        return Response(status_code=204)
-    try:
-        return Response(container.voice.synthesize(data.text), media_type="audio/wav")
-    except httpx.HTTPError as exc:
-        status = getattr(getattr(exc, "response", None), "status_code", "")
-        # A refusal (key, terms, model) will not fix itself in seconds, so stop asking for a while.
-        if status in (400, 401, 403, 404):
-            room.voice_off_until = time.monotonic() + VOICE_PAUSE
-        log.warning("Natural voice failed (%s %s); the browser will speak.", type(exc).__name__, status)
-        return Response(status_code=204)
+    audio = _clip(container, room, data.text).result() if container.voice is not None else None
+    return Response(audio, media_type="audio/wav") if audio else Response(status_code=204)

@@ -17,6 +17,7 @@ type RoomView = {
   busy: boolean;
   seq: number;
   line: string;
+  parts: string[]; // the line cut into pieces for speech
   speaker: string | null;
   steps: { text: string; seconds: number | null }[];
   captions: { who: string; text: string }[];
@@ -24,7 +25,7 @@ type RoomView = {
   you: { id: string; name: string; host: boolean; your_turn: boolean };
 };
 
-const SILENCE_MS = 1400; // pause that ends your turn
+const SILENCE_MS = 900; // pause that ends your turn
 const LOUDNESS = 0.02; // microphone level that counts as speech
 const NO_ANSWER_MS = 10000; // silence on your turn after which the question is asked again
 const MAX_REPEATS = 2;
@@ -77,25 +78,13 @@ function stopSpeaking() {
   window.speechSynthesis.cancel();
 }
 
-// Sentences grouped into pieces of at most 200 characters, the voice model's limit.
-function pieces(text: string): string[] {
-  const out: string[] = [];
-  for (const part of text.match(/[^.!?]+[.!?]*\s*/g) ?? [text]) {
-    for (const bit of part.match(/.{1,200}(\s|$)|.{1,200}/g) ?? []) {
-      if (out.length && out[out.length - 1].length + bit.length <= 200) out[out.length - 1] += bit;
-      else out.push(bit);
-    }
-  }
-  return out.map((p) => p.trim()).filter(Boolean);
-}
-
-async function say(token: string, text: string): Promise<void> {
+// The server cuts the line into pieces, so that it can make their audio before we ask.
+async function say(token: string, parts: string[]): Promise<void> {
   speechRun += 1; // abandon the previous line
   const run = speechRun;
   player?.pause();
   await announcement; // let a short notice finish first
   if (run !== speechRun) return;
-  const parts = pieces(text);
   if (Date.now() < naturalVoiceOffUntil) return browserSay(parts.join(' '));
   const clips = parts.map((part) =>
     fetchRetry(
@@ -192,7 +181,7 @@ async function call<T>(path: string, token: string, init: RequestInit = {}, retr
   return data as T;
 }
 
-export function PortalPage() {
+export function PortalPage({ roomName }: { roomName: string }) {
   const [people, setPeople] = useState<Person[]>([]);
   const [personId, setPersonId] = useState<number | ''>('');
   const [needsPassword, setNeedsPassword] = useState(false);
@@ -216,7 +205,7 @@ export function PortalPage() {
   const recorder = useRef<MediaRecorder | null>(null);
   const timer = useRef<number>(0);
   const startedSeq = useRef(0);
-  const line = useRef(''); // the assistant's latest line
+  const line = useRef<string[]>([]); // the assistant's latest line, in pieces
   const repeats = useRef(0); // times it has been asked again
   const socket = useRef<WebSocket | null>(null);
   const quietMic = useRef(false); // your microphone is switched off at the moment
@@ -408,11 +397,11 @@ export function PortalPage() {
     if (!room || !room.seq || !room.line || room.seq === startedSeq.current) return;
     const seq = room.seq;
     startedSeq.current = seq;
-    line.current = room.line;
+    line.current = room.parts;
     repeats.current = 0;
     stopRecording(false);
     setSpeaking(true);
-    void say(tokenRef.current, room.line).then(() => {
+    void say(tokenRef.current, room.parts).then(() => {
       if (startedSeq.current !== seq) return;
       setSpeaking(false);
       setPlayed(seq);
@@ -430,7 +419,7 @@ export function PortalPage() {
 
   // Repeats the question when no answer arrived. The microphone closes meanwhile and reopens afterwards.
   function askAgain() {
-    if (repeats.current >= MAX_REPEATS || !line.current) return;
+    if (repeats.current >= MAX_REPEATS || !line.current.length) return;
     repeats.current += 1;
     const seq = startedSeq.current;
     stopRecording(false);
@@ -516,7 +505,7 @@ export function PortalPage() {
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ participant_id: personId, password, client_id: clientId }),
+          body: JSON.stringify({ participant_id: personId, password, client_id: clientId, room: roomName }),
         },
         // Joining is safe to repeat, so give up on an unanswered try quickly.
         { tries: 6, timeoutMs: 4000 }
@@ -569,7 +558,7 @@ export function PortalPage() {
 
   return (
     <Box sx={{ minHeight: '100vh', bgcolor: '#1f1f1f', color: '#fff', display: 'flex', flexDirection: 'column', p: 2, gap: 2 }}>
-      <Typography variant="h6">DSA Standup Room</Typography>
+      <Typography variant="h6">DSA Standup Room{roomName && ` · ${roomName}`}</Typography>
       {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
 
       {!token ? (
