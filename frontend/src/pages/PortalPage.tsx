@@ -160,6 +160,28 @@ function schedule(ctx: AudioContext, buffer: AudioBuffer, from: number): { end: 
   return { end, done };
 }
 
+// Soft, cute 3-note bell chime (E5 -> G5 -> C6) played when someone joins the room.
+function playJoinChime(ctx: AudioContext | null): void {
+  if (!ctx) return;
+  if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+  const now = ctx.currentTime + 0.02;
+  const notes = [659.25, 783.99, 1046.5];
+  notes.forEach((freq, idx) => {
+    const start = now + idx * 0.085;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(0.13, start + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.28);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + 0.3);
+  });
+}
+
 // Piece by piece, because some online voices stop part-way through a long text.
 async function browserLines(parts: string[], run: number): Promise<void> {
   for (const part of parts) {
@@ -280,13 +302,14 @@ function Tile({
       sx={{
         position: 'relative',
         overflow: 'hidden',
-        minHeight: 230,
+        aspectRatio: '1 / 1',
+        width: '100%',
         p: 2.5,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
-        gap: 1.5,
+        gap: 1.25,
         borderRadius: 4,
         bgcolor: mutedGray ? '#1c1f24' : isAssistant ? '#141229' : '#111827',
         border: '1px solid',
@@ -357,7 +380,7 @@ function Tile({
         )
       )}
       {isAssistant ? (
-        <TallieRobot speaking={effectiveActive} thinking={thinking} size={116} />
+        <TallieRobot speaking={effectiveActive} thinking={thinking} size={172} />
       ) : (
         <Box sx={{ position: 'relative' }}>
           <Box
@@ -533,6 +556,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
   const quietMic = useRef(false); // your microphone is switched off at the moment
   const typingRef = useRef(false); // user is typing a reply, so don't auto-send or nudge
   const announcedSpeaker = useRef('');
+  const knownMembers = useRef<Set<string> | null>(null);
   const waitSaid = useRef(false);
   const captionsEndRef = useRef<HTMLDivElement | null>(null);
   const [notices, setNotices] = useState(0); // short notices being spoken here
@@ -692,6 +716,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
     setPlayed(0);
     startedSeq.current = 0;
     announcedSpeaker.current = '';
+    knownMembers.current = null;
     setCountdown(null);
     setNoResponseSec(null);
     setTypedReply('');
@@ -758,6 +783,19 @@ export function PortalPage({ roomName }: { roomName: string }) {
       socket.current.send(JSON.stringify({ type: 'muted', muted: muted || !micAvailable }));
     }
   }, [muted, micAvailable]);
+
+  // Play a cute chime whenever a new participant joins the room.
+  const memberKey = room?.members.map((m) => m.name).join('|') ?? '';
+  useEffect(() => {
+    if (!room) return;
+    const current = new Set(room.members.map((m) => m.name));
+    const prev = knownMembers.current;
+    if (prev !== null) {
+      const hasNewJoiner = room.members.some((m) => !prev.has(m.name));
+      if (hasNewJoiner) playJoinChime(audio.current);
+    }
+    knownMembers.current = current;
+  }, [memberKey]);
 
   // Tell everyone when the turn passes. The server says who is next before their greeting is ready.
   // (Declared before the effect below, so the notice comes before the assistant's line.)
@@ -1415,9 +1453,13 @@ export function PortalPage({ roomName }: { roomName: string }) {
                 sx={{
                   flex: 2,
                   display: 'grid',
-                  gap: 2,
+                  gap: 2.5,
                   alignContent: 'start',
-                  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                  justifyContent: { xs: 'stretch', sm: 'center' },
+                  gridTemplateColumns: {
+                    xs: 'repeat(auto-fit, minmax(220px, 1fr))',
+                    sm: 'repeat(auto-fill, minmax(250px, 290px))',
+                  },
                 }}
               >
                 <Tile

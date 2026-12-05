@@ -11,14 +11,57 @@ const shadowPulse = keyframes`
   50% { transform: scaleX(0.84); opacity: 0.25; }
 `;
 
+const headIdle = keyframes`
+  0%, 100% { transform: rotate(0deg) translateY(0px); }
+  25% { transform: rotate(-4deg) translateY(-1px); }
+  75% { transform: rotate(4deg) translateY(-1px); }
+`;
+
+const headSpeak = keyframes`
+  0%, 100% { transform: rotate(0deg) translateY(0px); }
+  20% { transform: rotate(-5deg) translateY(-2px); }
+  50% { transform: rotate(4deg) translateY(1px); }
+  80% { transform: rotate(-3deg) translateY(-1.5px); }
+`;
+
+const headThink = keyframes`
+  0%, 100% { transform: rotate(7deg) translateY(-1px); }
+  50% { transform: rotate(11deg) translateY(0px); }
+`;
+
+const rightArmIdle = keyframes`
+  0%, 60%, 100% { transform: rotate(0deg); }
+  68% { transform: rotate(-34deg); }
+  76% { transform: rotate(-16deg); }
+  84% { transform: rotate(-34deg); }
+  92% { transform: rotate(-12deg); }
+`;
+
+const rightArmSpeak = keyframes`
+  0%, 100% { transform: rotate(-10deg); }
+  30% { transform: rotate(-36deg); }
+  65% { transform: rotate(-18deg); }
+`;
+
+const leftArmIdle = keyframes`
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(8deg); }
+`;
+
+const leftArmSpeak = keyframes`
+  0%, 100% { transform: rotate(8deg); }
+  40% { transform: rotate(26deg); }
+  75% { transform: rotate(12deg); }
+`;
+
 const blink = keyframes`
   0%, 44%, 48%, 92%, 96%, 100% { transform: scaleY(1); }
   46%, 94% { transform: scaleY(0.12); }
 `;
 
 const antennaPulse = keyframes`
-  0%, 100% { opacity: 0.65; transform: scale(0.92); }
-  50% { opacity: 1; transform: scale(1.18); }
+  0%, 100% { opacity: 0.7; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1.2); }
 `;
 
 const speakBar = keyframes`
@@ -34,7 +77,7 @@ const thinkDot = keyframes`
 export function TallieRobot({
   speaking = false,
   thinking = false,
-  size = 118,
+  size = 172,
 }: {
   speaking?: boolean;
   thinking?: boolean;
@@ -57,16 +100,16 @@ export function TallieRobot({
     >
       <Box
         component="svg"
-        viewBox="0 0 140 148"
+        viewBox="0 0 180 184"
         sx={{
           width: '100%',
           height: '100%',
           overflow: 'visible',
           filter: speaking
-            ? 'drop-shadow(0 0 16px rgba(45, 212, 191, 0.48))'
+            ? 'drop-shadow(0 0 20px rgba(45, 212, 191, 0.52))'
             : thinking
-              ? 'drop-shadow(0 0 14px rgba(139, 92, 246, 0.48))'
-              : 'drop-shadow(0 8px 18px rgba(14, 165, 233, 0.25))',
+              ? 'drop-shadow(0 0 18px rgba(139, 92, 246, 0.5))'
+              : 'drop-shadow(0 10px 22px rgba(14, 165, 233, 0.28))',
           transition: 'filter 250ms ease',
         }}
       >
@@ -86,20 +129,20 @@ export function TallieRobot({
             <stop offset="100%" stopColor="#7c3aed" />
           </linearGradient>
           <clipPath id="tallie-chest-clip">
-            <circle cx="70" cy="109" r="14" />
+            <rect x="64" y="108" width="52" height="50" rx="14" />
           </clipPath>
         </defs>
 
         {/* Ground hover shadow */}
         <Box
           component="ellipse"
-          cx="70"
-          cy="141"
-          rx="32"
-          ry="5"
+          cx="90"
+          cy="176"
+          rx="42"
+          ry="6"
           fill="#020617"
           sx={{
-            transformOrigin: '70px 141px',
+            transformOrigin: '90px 176px',
             animation: `${shadowPulse} 2.8s ease-in-out infinite`,
             '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
           }}
@@ -113,137 +156,177 @@ export function TallieRobot({
             '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
           }}
         >
-          {/* Antenna */}
-          <line x1="70" y1="26" x2="70" y2="13" stroke="#94a3b8" strokeWidth="3.5" strokeLinecap="round" />
-          <Box
-            component="circle"
-            cx="70"
-            cy="10"
-            r="6"
-            fill={accent}
-            sx={{
-              transformOrigin: '70px 10px',
-              animation: `${antennaPulse} ${speaking || thinking ? '0.8s' : '2.2s'} ease-in-out infinite`,
-              '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
-            }}
-          />
-
-          {/* Side headphone ear-cups */}
-          <rect x="19" y="45" width="11" height="26" rx="5.5" fill="url(#tallie-accent)" />
-          <rect x="110" y="45" width="11" height="26" rx="5.5" fill="url(#tallie-accent)" />
-          <rect x="22" y="51" width="3" height="14" rx="1.5" fill="#e0f2fe" opacity="0.7" />
-          <rect x="115" y="51" width="3" height="14" rx="1.5" fill="#e0f2fe" opacity="0.7" />
-
-          {/* Head */}
-          <rect
-            x="27"
-            y="25"
-            width="86"
-            height="62"
-            rx="24"
-            fill="url(#tallie-shell)"
-            stroke="url(#tallie-accent)"
-            strokeWidth="2.2"
-          />
-
-          {/* Visor screen */}
-          <rect x="36" y="34" width="68" height="44" rx="15" fill="url(#tallie-visor)" />
-          {/* Subtle visor reflection */}
-          <path d="M46 38 H82" stroke="#38bdf8" strokeOpacity="0.22" strokeWidth="2.5" strokeLinecap="round" />
-
-          {/* Blinking glowing eyes */}
+          {/* Left articulated arm + hand */}
           <Box
             component="g"
             sx={{
-              transformOrigin: '70px 51px',
-              animation: `${blink} 4.4s ease-in-out infinite`,
+              transformOrigin: '45px 116px',
+              animation: `${speaking ? leftArmSpeak : leftArmIdle} ${speaking ? '1.1s' : '3.2s'} ease-in-out infinite`,
               '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
             }}
           >
-            <rect x="49" y="45" width="12" height="12" rx="6" fill={accent} />
-            <rect x="79" y="45" width="12" height="12" rx="6" fill={accent} />
-            <circle cx="53" cy="48.5" r="2.2" fill="#f8fafc" opacity="0.9" />
-            <circle cx="83" cy="48.5" r="2.2" fill="#f8fafc" opacity="0.9" />
+            <rect x="26" y="109" width="16" height="34" rx="8" fill="url(#tallie-shell)" stroke="#64748b" strokeWidth="1.5" />
+            <circle cx="34" cy="146" r="8.5" fill="url(#tallie-accent)" stroke="#e0f2fe" strokeWidth="1.5" />
           </Box>
 
-          {/* Mouth: speaking equalizer / thinking dots / friendly smile */}
-          {speaking ? (
-            <g>
-              {[56, 62, 68, 74, 80].map((x, idx) => (
-                <Box
-                  key={x}
-                  component="rect"
-                  x={x}
-                  y={62}
-                  width="3.4"
-                  height="10"
-                  rx="1.7"
-                  fill="#2dd4bf"
-                  sx={{
-                    transformOrigin: `${x + 1.7}px 67px`,
-                    animation: `${speakBar} 0.55s ease-in-out ${idx * 0.09}s infinite`,
-                    '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
-                  }}
-                />
-              ))}
-            </g>
-          ) : thinking ? (
-            <g>
-              {[60, 70, 80].map((cx, idx) => (
-                <Box
-                  key={cx}
-                  component="circle"
-                  cx={cx}
-                  cy={67}
-                  r="2.6"
-                  fill="#c4b5fd"
-                  sx={{
-                    animation: `${thinkDot} 1.1s ease-in-out ${idx * 0.18}s infinite`,
-                    '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
-                  }}
-                />
-              ))}
-            </g>
-          ) : (
-            <path
-              d="M60 66 Q70 73 80 66"
-              fill="none"
-              stroke={accent}
-              strokeWidth="2.8"
-              strokeLinecap="round"
-            />
-          )}
+          {/* Right articulated arm + waving hand */}
+          <Box
+            component="g"
+            sx={{
+              transformOrigin: '135px 116px',
+              animation: `${speaking ? rightArmSpeak : rightArmIdle} ${speaking ? '0.95s' : '4.5s'} ease-in-out infinite`,
+              '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+            }}
+          >
+            <rect x="138" y="109" width="16" height="34" rx="8" fill="url(#tallie-shell)" stroke="#64748b" strokeWidth="1.5" />
+            <circle cx="146" cy="146" r="8.5" fill="url(#tallie-accent)" stroke="#e0f2fe" strokeWidth="1.5" />
+          </Box>
 
           {/* Neck */}
-          <rect x="60" y="86" width="20" height="7" rx="3" fill="#475569" />
+          <rect x="78" y="92" width="24" height="10" rx="4" fill="#475569" />
 
           {/* Torso */}
           <rect
-            x="38"
-            y="91"
-            width="64"
-            height="38"
-            rx="18"
+            x="45"
+            y="99"
+            width="90"
+            height="66"
+            rx="24"
             fill="url(#tallie-shell)"
             stroke="url(#tallie-accent)"
-            strokeWidth="2"
+            strokeWidth="2.4"
           />
 
-          {/* Little arms */}
-          <rect x="24" y="97" width="11" height="24" rx="5.5" fill="url(#tallie-shell)" stroke="#64748b" strokeWidth="1.2" />
-          <rect x="105" y="97" width="11" height="24" rx="5.5" fill="url(#tallie-shell)" stroke="#64748b" strokeWidth="1.2" />
-
-          {/* Glowing chest core with Tallie logo */}
-          <circle cx="70" cy="109" r="15.5" fill="#ffffff" stroke="url(#tallie-accent)" strokeWidth="2.2" />
+          {/* Large crisp Tallie logo chest emblem */}
+          <rect
+            x="62"
+            y="106"
+            width="56"
+            height="54"
+            rx="16"
+            fill="#ffffff"
+            stroke="url(#tallie-accent)"
+            strokeWidth="2.4"
+          />
           <image
             href="/logo.webp"
-            x="57"
+            x="52"
             y="96"
-            width="26"
-            height="26"
-            preserveAspectRatio="xMidYMid meet"
+            width="76"
+            height="74"
+            preserveAspectRatio="xMidYMid slice"
             clipPath="url(#tallie-chest-clip)"
           />
+
+          {/* Articulated Head group (tilts & nods) */}
+          <Box
+            component="g"
+            sx={{
+              transformOrigin: '90px 92px',
+              animation: `${speaking ? headSpeak : thinking ? headThink : headIdle} ${speaking ? '1.3s' : thinking ? '2.4s' : '4.2s'} ease-in-out infinite`,
+              '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+            }}
+          >
+            {/* Antenna */}
+            <line x1="90" y1="26" x2="90" y2="12" stroke="#94a3b8" strokeWidth="4" strokeLinecap="round" />
+            <Box
+              component="circle"
+              cx="90"
+              cy="9"
+              r="7"
+              fill={accent}
+              sx={{
+                transformOrigin: '90px 9px',
+                animation: `${antennaPulse} ${speaking || thinking ? '0.8s' : '2.2s'} ease-in-out infinite`,
+                '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+              }}
+            />
+
+            {/* Side headphone ear-cups */}
+            <rect x="28" y="46" width="13" height="30" rx="6.5" fill="url(#tallie-accent)" />
+            <rect x="139" y="46" width="13" height="30" rx="6.5" fill="url(#tallie-accent)" />
+            <rect x="32" y="53" width="3.5" height="16" rx="1.75" fill="#e0f2fe" opacity="0.75" />
+            <rect x="144.5" y="53" width="3.5" height="16" rx="1.75" fill="#e0f2fe" opacity="0.75" />
+
+            {/* Head shell */}
+            <rect
+              x="38"
+              y="24"
+              width="104"
+              height="70"
+              rx="28"
+              fill="url(#tallie-shell)"
+              stroke="url(#tallie-accent)"
+              strokeWidth="2.5"
+            />
+
+            {/* Visor screen */}
+            <rect x="49" y="34" width="82" height="50" rx="17" fill="url(#tallie-visor)" />
+            <path d="M60 39 H104" stroke="#38bdf8" strokeOpacity="0.24" strokeWidth="2.8" strokeLinecap="round" />
+
+            {/* Blinking glowing eyes */}
+            <Box
+              component="g"
+              sx={{
+                transformOrigin: '90px 54px',
+                animation: `${blink} 4.2s ease-in-out infinite`,
+                '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+              }}
+            >
+              <rect x="65" y="47" width="14" height="14" rx="7" fill={accent} />
+              <rect x="101" y="47" width="14" height="14" rx="7" fill={accent} />
+              <circle cx="70" cy="51" r="2.6" fill="#f8fafc" opacity="0.92" />
+              <circle cx="106" cy="51" r="2.6" fill="#f8fafc" opacity="0.92" />
+            </Box>
+
+            {/* Mouth: speaking equalizer / thinking dots / friendly smile */}
+            {speaking ? (
+              <g>
+                {[74, 81, 88, 95, 102].map((x, idx) => (
+                  <Box
+                    key={x}
+                    component="rect"
+                    x={x}
+                    y={66}
+                    width="4"
+                    height="12"
+                    rx="2"
+                    fill="#2dd4bf"
+                    sx={{
+                      transformOrigin: `${x + 2}px 72px`,
+                      animation: `${speakBar} 0.55s ease-in-out ${idx * 0.09}s infinite`,
+                      '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+                    }}
+                  />
+                ))}
+              </g>
+            ) : thinking ? (
+              <g>
+                {[78, 90, 102].map((cx, idx) => (
+                  <Box
+                    key={cx}
+                    component="circle"
+                    cx={cx}
+                    cy={72}
+                    r="3"
+                    fill="#c4b5fd"
+                    sx={{
+                      animation: `${thinkDot} 1.1s ease-in-out ${idx * 0.18}s infinite`,
+                      '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+                    }}
+                  />
+                ))}
+              </g>
+            ) : (
+              <path
+                d="M78 70 Q90 79 102 70"
+                fill="none"
+                stroke={accent}
+                strokeWidth="3.2"
+                strokeLinecap="round"
+              />
+            )}
+          </Box>
         </Box>
       </Box>
     </Box>
