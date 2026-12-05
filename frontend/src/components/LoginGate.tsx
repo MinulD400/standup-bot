@@ -17,6 +17,7 @@ import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import MeetingRoomOutlinedIcon from "@mui/icons-material/MeetingRoomOutlined";
 import { fetchRetry } from "../services/retry";
 import { theme } from "../theme";
+import { CyclingMascot } from "./LayerMascot";
 
 // Shows the dashboard only after the organiser password, when one is set on the server.
 export function LoginGate({ children }: { children: ReactNode }) {
@@ -65,6 +66,8 @@ export function LoginGate({ children }: { children: ReactNode }) {
       <CssBaseline />
       <Box
         sx={{
+          position: "relative",
+          overflow: "hidden",
           minHeight: "100vh",
           display: "flex",
           alignItems: "center",
@@ -75,11 +78,15 @@ export function LoginGate({ children }: { children: ReactNode }) {
             "radial-gradient(ellipse 80% 50% at 50% -20%, rgba(124, 58, 237, 0.2), transparent), radial-gradient(ellipse 60% 40% at 100% 100%, rgba(14, 165, 233, 0.1), transparent)",
         }}
       >
+        <CyclingMascot size={360} />
+
         <Paper
           component="form"
           onSubmit={submit}
           elevation={0}
           sx={{
+            position: "relative",
+            zIndex: 1,
             p: { xs: 3, sm: 4 },
             width: "100%",
             maxWidth: 420,
@@ -104,10 +111,13 @@ export function LoginGate({ children }: { children: ReactNode }) {
                   src="/mascot/idle.png"
                   alt="DSA"
                   sx={{
-                    width: 60,
-                    height: 60,
+                    width: 68,
+                    height: 68,
                     bgcolor: "#0f172a",
-                    "& img": { objectFit: "contain", p: 0.35 },
+                    "& img": {
+                      objectFit: "contain",
+                      transform: "scale(1.16)",
+                    },
                   }}
                 />
               </Box>

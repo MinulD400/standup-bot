@@ -31,7 +31,11 @@ import SkipNextIcon from "@mui/icons-material/SkipNext";
 import SubtitlesOutlinedIcon from "@mui/icons-material/SubtitlesOutlined";
 import { fetchRetry, type RetryOptions } from "../services/retry";
 import { useVoice } from "../services/voice";
-import { LayerMascot, type MascotMood } from "../components/LayerMascot";
+import {
+  CyclingMascot,
+  LayerMascot,
+  type MascotMood,
+} from "../components/LayerMascot";
 import { theme } from "../theme";
 
 type Person = { id: number; display_name: string };
@@ -1358,11 +1362,14 @@ export function PortalPage({ roomName }: { roomName: string }) {
               src="/mascot/idle.png"
               alt="DSA"
               sx={{
-                width: 40,
-                height: 40,
+                width: 52,
+                height: 52,
                 bgcolor: "#1e1b4b",
-                border: "1px solid rgba(124, 58, 237, 0.45)",
-                "& img": { objectFit: "contain", p: 0.25 },
+                border: "1.5px solid rgba(124, 58, 237, 0.5)",
+                "& img": {
+                  objectFit: "contain",
+                  transform: "scale(1.18)",
+                },
               }}
             />
             <Box>
@@ -1499,41 +1506,59 @@ export function PortalPage({ roomName }: { roomName: string }) {
         )}
 
         {!token ? (
-          <Paper
-            elevation={0}
+          <Box
             sx={{
-              m: "auto",
-              p: { xs: 3, sm: 4 },
+              position: "relative",
+              flex: 1,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
               width: "100%",
-              maxWidth: 440,
-              borderRadius: 4,
-              bgcolor: "rgba(17, 24, 39, 0.85)",
-              backdropFilter: "blur(14px)",
-              border: "1px solid rgba(148, 163, 184, 0.16)",
-              boxShadow: "0 24px 60px -20px rgba(0, 0, 0, 0.75)",
+              overflow: "hidden",
             }}
           >
-            <Stack spacing={2.5}>
-              <Stack direction="row" spacing={1.5} alignItems="center">
-                <Box
-                  sx={{
-                    p: 0.5,
-                    borderRadius: "50%",
-                    background:
-                      "linear-gradient(135deg, #7c3aed 0%, #38bdf8 100%)",
-                  }}
-                >
-                  <Avatar
-                    src="/mascot/idle.png"
-                    alt="DSA"
+            <CyclingMascot size={360} />
+
+            <Paper
+              elevation={0}
+              sx={{
+                position: "relative",
+                zIndex: 1,
+                m: "auto",
+                p: { xs: 3, sm: 4 },
+                width: "100%",
+                maxWidth: 440,
+                borderRadius: 4,
+                bgcolor: "rgba(17, 24, 39, 0.85)",
+                backdropFilter: "blur(14px)",
+                border: "1px solid rgba(148, 163, 184, 0.16)",
+                boxShadow: "0 24px 60px -20px rgba(0, 0, 0, 0.75)",
+              }}
+            >
+              <Stack spacing={2.5}>
+                <Stack direction="row" spacing={1.5} alignItems="center">
+                  <Box
                     sx={{
-                      width: 44,
-                      height: 44,
-                      bgcolor: "#0f172a",
-                      "& img": { objectFit: "contain", p: 0.35 },
+                      p: 0.5,
+                      borderRadius: "50%",
+                      background:
+                        "linear-gradient(135deg, #7c3aed 0%, #38bdf8 100%)",
                     }}
-                  />
-                </Box>
+                  >
+                    <Avatar
+                      src="/mascot/idle.png"
+                      alt="DSA"
+                      sx={{
+                        width: 64,
+                        height: 64,
+                        bgcolor: "#0f172a",
+                        "& img": {
+                          objectFit: "contain",
+                          transform: "scale(1.16)",
+                        },
+                      }}
+                    />
+                  </Box>
                 <Box>
                   <Typography variant="h6" fontWeight={700}>
                     Join the team standup
@@ -1704,6 +1729,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
               )}
             </Stack>
           </Paper>
+          </Box>
         ) : (
           <>
             <Stack spacing={1} alignItems="center">
