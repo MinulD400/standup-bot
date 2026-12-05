@@ -9,6 +9,8 @@ RUN npm run build
 # Backend, which also serves the dashboard
 FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1
+# The default voice, for when the natural one fails.
+RUN apt-get update && apt-get install -y --no-install-recommends espeak-ng && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv
 COPY backend/requirements.txt backend/
 RUN pip install --no-cache-dir -r backend/requirements.txt

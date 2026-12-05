@@ -28,6 +28,7 @@ from starlette.concurrency import run_in_threadpool
 from app.agents import progress
 from app.api.deps import get_container, get_db
 from app.auth import parse_users
+from app.integrations import tts_local
 from app.integrations.stt import TranscriptionError
 from app.models.models import Participant
 from app.schemas.api import MeetingCreate
@@ -186,9 +187,9 @@ def pieces(text: str) -> list[str]:
 
 
 def _synthesize(container: Container, room: Room, text: str) -> bytes | None:
-    """None: no natural voice, so the browser speaks."""
-    if time.monotonic() < room.voice_off_until:
-        return None
+    """The natural voice, or else the server's default one. None: neither, so the browser speaks."""
+    if container.voice is None or time.monotonic() < room.voice_off_until:
+        return tts_local.synthesize(text)
     started = time.monotonic()
     try:
         audio = container.voice.synthesize(text)
@@ -201,8 +202,8 @@ def _synthesize(container: Container, room: Room, text: str) -> bytes | None:
             reason = str(exc.response.json()["error"]["code"])[:60]
         except Exception:
             reason = ""
-        log.warning("Natural voice failed (%s %s %s); the browser will speak.", type(exc).__name__, status, reason)
-        return None
+        log.warning("Natural voice failed (%s %s %s); using the default voice.", type(exc).__name__, status, reason)
+        return tts_local.synthesize(text)
     log.info("[timing] voice %.1fs", time.monotonic() - started)
     return audio
 
@@ -219,7 +220,7 @@ def _clip(container: Container, room: Room, text: str) -> Future:
 def _say(container: Container, room: Room, turn: AgentTurn) -> None:
     with room.lock:
         room.say(turn)
-        if turn.say and container.voice is not None:
+        if turn.say:
             for part in pieces(room.line):  # start now, before any browser asks
                 _clip(container, room, part)
 
@@ -605,12 +606,12 @@ class SpeakIn(BaseModel):
 @router.post("/speak")
 def speak(data: SpeakIn, x_room_token: str = Header(), container: Container = Depends(get_container),
           room: Room = Depends(get_room)):
-    """Audio for the assistant's line. Any failure makes the page use the browser's voice instead."""
+    """Audio for the assistant's line. With none to give, the page uses the browser's voice instead."""
     with room.lock:
         room.member(x_room_token)
     # Only text the assistant has just said, so this is not a general speech service.
     if data.text not in room.line and data.text not in pieces(room.line):
         raise HTTPException(status_code=409, detail="The assistant has moved on.")
     # "No content" tells the page to use the browser's voice. It is an expected case, not an error.
-    audio = _clip(container, room, data.text).result() if container.voice is not None else None
+    audio = _clip(container, room, data.text).result()
     return Response(audio, media_type="audio/wav") if audio else Response(status_code=204)
