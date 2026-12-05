@@ -8,6 +8,7 @@ in other rooms, or when that is empty, it is the first to join.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import secrets
@@ -74,6 +75,8 @@ IN_USE_FOR = 8.0  # a name heard from this recently cannot be taken over
 MAIN_ROOM = "main"
 MAX_ROOMS = 20
 PIECE_CHARS = 200  # the voice model's limit for one request
+MAX_VOICE_FRAME = 2000  # bytes; the browser sends 640 (40 ms of sound)
+VOICE_BACKLOG = 50  # frames waiting for one slow browser before the oldest are dropped
 
 _rooms_lock = threading.Lock()
 _voice_jobs = ThreadPoolExecutor(max_workers=6, thread_name_prefix="voice")
@@ -88,7 +91,7 @@ class Member:
     talking_until: float = 0.0
     client_id: str = ""
     id: str = field(default_factory=lambda: secrets.token_hex(6))  # public; new on every join
-    outbox: list[dict] = field(default_factory=list)  # voice set-up messages waiting for this browser
+    voice: asyncio.Queue | None = None  # other people's sound waiting to go to this browser
 
 
 @dataclass
@@ -357,9 +360,23 @@ def state(x_room_token: str = Header(), container: Container = Depends(get_conta
         return _view(container, room, x_room_token)
 
 
+def _relay_voice(room: Room, speaker: Member, frame: bytes) -> None:
+    """Pass a piece of someone's voice to everyone else. It is not read or stored."""
+    if not frame or len(frame) > MAX_VOICE_FRAME:
+        return
+    packet = speaker.id.encode("ascii") + frame
+    for member in room.members.values():
+        if member is speaker or member.voice is None:
+            continue
+        if member.voice.full():
+            member.voice.get_nowait()  # old sound is worth less than new
+        member.voice.put_nowait(packet)
+
+
 @ws_router.websocket("/ws/room")
 async def live_room(websocket: WebSocket):
-    """One open connection per browser: room changes go out, "my mic hears speech" comes in.
+    """One open connection per browser: room changes go out, "my mic hears speech" comes in,
+    and voice goes both ways as binary messages.
 
     The token is the first message, not part of the address, so it never appears in access logs.
     """
@@ -369,23 +386,44 @@ async def live_room(websocket: WebSocket):
         token = str((await websocket.receive_json()).get("token", ""))
         room = _find_room(websocket.app, token) or Room()  # an empty room answers "gone"
 
+        sending = asyncio.Lock()  # room changes and voice share the connection
+        voice: asyncio.Queue = asyncio.Queue(maxsize=VOICE_BACKLOG)
+
+        async def send_json(data: dict) -> None:
+            async with sending:
+                await websocket.send_json(data)
+
+        async def send_voice() -> None:
+            while True:
+                packet = await voice.get()
+                async with sending:
+                    await websocket.send_bytes(packet)
+
         async def receive() -> None:
             while True:
-                message = await websocket.receive_json()
+                incoming = await websocket.receive()
+                if incoming["type"] == "websocket.disconnect":
+                    raise WebSocketDisconnect(incoming.get("code", 1000))
+                frame = incoming.get("bytes")
+                message = None if frame is not None else json.loads(incoming.get("text") or "{}")
                 with room.lock:
                     member = room.members.get(token)
-                    if member and message.get("type") == "talking":
+                    if not member:
+                        continue
+                    if frame is not None:
+                        _relay_voice(room, member, frame)
+                    elif message.get("type") == "talking":
                         # Held briefly so that a short word is still seen.
                         member.talking_until = time.monotonic() + 1.5
-                    elif member and message.get("type") == "signal" and len(str(message.get("data"))) < 20000:
-                        # Pass a voice connection message to one other person; it is not read or stored.
-                        target = next((m for m in room.members.values() if m.id == message.get("to")), None)
-                        if target and len(target.outbox) < 200:
-                            target.outbox.append({"type": "signal", "from": member.id, "data": message.get("data")})
 
-        receiver = asyncio.create_task(receive())
-        # A browser closing is expected; collect that error so it is not printed as unhandled.
-        receiver.add_done_callback(lambda task: task.cancelled() or task.exception())
+        with room.lock:
+            if token in room.members:
+                room.members[token].voice = voice
+        tasks = [asyncio.create_task(receive()), asyncio.create_task(send_voice())]
+        receiver = tasks[0]
+        for task in tasks:
+            # A browser closing is expected; collect that error so it is not printed as unhandled.
+            task.add_done_callback(lambda task: task.cancelled() or task.exception())
         try:
             last, sent_at = None, 0.0
             while not receiver.done():
@@ -398,21 +436,23 @@ async def live_room(websocket: WebSocket):
                         if not _named_host(container, room):
                             room.ensure_host()
                         view = _view(container, room, token)
-                        signals, room.members[token].outbox = room.members[token].outbox, []
                 if view is None:
-                    await websocket.send_json({"type": "gone"})
+                    await send_json({"type": "gone"})
                     break
                 if view != last:
-                    await websocket.send_json({"type": "room", "room": view})
+                    await send_json({"type": "room", "room": view})
                     last, sent_at = view, time.monotonic()
                 elif time.monotonic() - sent_at > 15:
-                    await websocket.send_json({"type": "ping"})  # stops the tunnel closing an idle connection
+                    await send_json({"type": "ping"})  # stops the tunnel closing an idle connection
                     sent_at = time.monotonic()
-                for signal in signals:  # after the room, so the sender is already known
-                    await websocket.send_json(signal)
                 await asyncio.sleep(0.25)
         finally:
-            receiver.cancel()
+            for task in tasks:
+                task.cancel()
+            with room.lock:
+                member = room.members.get(token)
+                if member and member.voice is voice:  # not already replaced by a reconnect
+                    member.voice = None
         await websocket.close()
     except (WebSocketDisconnect, RuntimeError, ValueError, AttributeError):
         pass  # the browser went away or sent something unexpected; it will reconnect

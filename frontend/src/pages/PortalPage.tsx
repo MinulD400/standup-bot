@@ -66,26 +66,74 @@ function browserSay(text: string, notice = false): Promise<void> {
   });
 }
 
-let player: HTMLAudioElement | null = null;
+const SPEECH_QUIET = 0.01; // sound in a clip below this level is silence
+const LEAD = 0.05; // seconds of silence kept before a piece
+const TAIL = 0.12; // and after it, so that sentences do not run together
+const FADE = 0.01; // seconds, to stop clicks where pieces join
+
+const playing = new Set<AudioBufferSourceNode>(); // pieces playing or waiting their turn
 let speechRun = 0; // bumped to abandon whatever is being said
 let naturalVoiceOffUntil = 0; // set when the server has no natural voice to give
 let announcement: Promise<void> = Promise.resolve(); // a short notice being spoken by the browser
 
+function stopPieces() {
+  playing.forEach((source) => source.stop());
+  playing.clear();
+}
+
 function stopSpeaking() {
   speechRun += 1;
-  player?.pause();
-  player = null;
+  stopPieces();
   window.speechSynthesis.cancel();
 }
 
+// Starts a piece at the given time, without the long silences around it.
+function schedule(ctx: AudioContext, buffer: AudioBuffer, from: number): { end: number; done: Promise<void> } {
+  const samples = buffer.getChannelData(0);
+  const loud = (s: number) => Math.abs(s) > SPEECH_QUIET;
+  const first = Math.max(0, samples.findIndex(loud));
+  let last = samples.length - 1;
+  while (last > first && !loud(samples[last])) last -= 1;
+  const offset = Math.max(0, first / buffer.sampleRate - LEAD);
+  const length = Math.min(buffer.duration, last / buffer.sampleRate + TAIL) - offset;
+  const at = Math.max(from, ctx.currentTime + 0.02);
+  const end = at + length;
+  const fade = Math.min(FADE, length / 2);
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0, at);
+  gain.gain.linearRampToValueAtTime(1, at + fade);
+  gain.gain.setValueAtTime(1, end - fade);
+  gain.gain.linearRampToValueAtTime(0, end);
+  gain.connect(ctx.destination);
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(gain);
+  playing.add(source);
+  const done = new Promise<void>((resolve) => {
+    source.onended = () => {
+      playing.delete(source);
+      gain.disconnect();
+      resolve();
+    };
+  });
+  source.start(at, offset, length);
+  return { end, done };
+}
+
 // The server cuts the line into pieces, so that it can make their audio before we ask.
-async function say(token: string, parts: string[]): Promise<void> {
+async function say(ctx: AudioContext | null, token: string, parts: string[]): Promise<void> {
   speechRun += 1; // abandon the previous line
   const run = speechRun;
-  player?.pause();
+  stopPieces();
   await announcement; // let a short notice finish first
   if (run !== speechRun) return;
-  if (Date.now() < naturalVoiceOffUntil) return browserSay(parts.join(' '));
+  // A browser can pause sound by itself; if it will not start again, its own voice speaks.
+  if (ctx && ctx.state !== 'running') {
+    await Promise.race([ctx.resume().catch(() => undefined), new Promise((r) => setTimeout(r, 500))]);
+    if (run !== speechRun) return;
+  }
+  if (!ctx || ctx.state !== 'running' || Date.now() < naturalVoiceOffUntil) return browserSay(parts.join(' '));
   const clips = parts.map((part) =>
     fetchRetry(
       '/api/room/speak',
@@ -96,27 +144,25 @@ async function say(token: string, parts: string[]): Promise<void> {
       },
       { tries: 1, timeoutMs: 10000 }
     )
-      .then((res) => {
+      .then(async (res) => {
         if (res.status === 204) naturalVoiceOffUntil = Date.now() + 5 * 60 * 1000;
-        return res.status === 200 ? res.blob() : null;
+        return res.status === 200 ? await ctx.decodeAudioData(await res.arrayBuffer()) : null;
       })
       .catch(() => null)
   );
+  // Each piece is lined up as soon as it arrives, to follow the one before without a gap.
+  let last = { end: 0, done: Promise.resolve() };
   for (let i = 0; i < parts.length; i += 1) {
     const clip = await clips[i];
     if (run !== speechRun) return;
-    if (!clip) return browserSay(parts.slice(i).join(' '));
-    const url = URL.createObjectURL(clip);
-    const played = await new Promise<boolean>((resolve) => {
-      player = new Audio(url);
-      player.onended = () => resolve(true);
-      player.onerror = () => resolve(false);
-      player.play().catch(() => resolve(false));
-    });
-    URL.revokeObjectURL(url);
-    if (run !== speechRun) return;
-    if (!played) return browserSay(parts.slice(i).join(' '));
+    if (!clip) {
+      await last.done;
+      if (run !== speechRun) return;
+      return browserSay(parts.slice(i).join(' '));
+    }
+    last = schedule(ctx, clip, last.end);
   }
+  await last.done;
 }
 
 function Tile({ name, active, note, picture }: { name: string; active: boolean; note: string; picture?: string }) {
@@ -271,11 +317,13 @@ export function PortalPage({ roomName }: { roomName: string }) {
   }, [searching, speaking]);
 
   const voice = useVoice(
-    room?.you.id ?? '',
-    room?.members.filter((m) => m.id !== room.you.id).map((m) => m.id) ?? [],
+    token,
     stream,
-    (to, data) => {
-      if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify({ type: 'signal', to, data }));
+    audio,
+    (frame) => {
+      const ws = socket.current;
+      // On a slow upload, drop sound instead of letting it fall further and further behind.
+      if (ws?.readyState === WebSocket.OPEN && ws.bufferedAmount < voice.maxUnsent) ws.send(frame);
     },
     micLive
   );
@@ -323,7 +371,6 @@ export function PortalPage({ roomName }: { roomName: string }) {
     tokenRef.current = '';
     stopRecording(false);
     stopSpeaking();
-    voice.stop();
     stream.current?.getTracks().forEach((t) => t.stop());
     stream.current = null;
     void audio.current?.close();
@@ -359,12 +406,13 @@ export function PortalPage({ roomName }: { roomName: string }) {
     const connect = () => {
       const ws = new WebSocket(`${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws/room`);
       socket.current = ws;
+      ws.binaryType = 'arraybuffer';
       ws.onopen = () => ws.send(JSON.stringify({ token }));
       ws.onmessage = (event) => {
         if (token !== tokenRef.current) return;
+        if (event.data instanceof ArrayBuffer) return voice.onAudio(event.data);
         const message = JSON.parse(event.data);
         if (message.type === 'room') setRoom(message.room);
-        else if (message.type === 'signal') voice.onSignal(message.from, message.data);
         else if (message.type === 'gone') {
           leave();
           setError('You are no longer in the room. Please join again.');
@@ -407,7 +455,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
     repeats.current = 0;
     stopRecording(false);
     setSpeaking(true);
-    void say(tokenRef.current, room.parts).then(() => {
+    void say(audio.current, tokenRef.current, room.parts).then(() => {
       if (startedSeq.current !== seq) return;
       setSpeaking(false);
       setPlayed(seq);
@@ -515,6 +563,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
         audio: { echoCancellation: true, noiseSuppression: true },
       });
       audio.current = new AudioContext();
+      void audio.current.resume(); // allowed here, straight after the click on Join
       const res = await fetchRetry(
         '/api/room/join',
         {
@@ -631,8 +680,6 @@ export function PortalPage({ roomName }: { roomName: string }) {
                       me && muted && 'Muted',
                       (me ? !muted && !micLive : inStandup && !turn) && 'Mic off',
                       turn && 'Their turn',
-                      !me && voice.states[m.id] !== 'connected' &&
-                        (voice.states[m.id] === 'failed' ? 'No voice link' : 'Connecting voice…'),
                     ].filter(Boolean).join(' · ')}
                   />
                 );

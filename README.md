@@ -63,6 +63,7 @@ Runs on `http://localhost:5100` using `ConsoleMediaPlatform` for local developme
 
 - `/#portal` is the main room. `/#portal/team-b` (letters, digits and hyphens) is a separate room, so teams can meet at the same time.
 - `DSA_HOST_USER` hosts the main room only. In other rooms the first person to join is the host.
+- Voice between people is relayed through the server, so no TURN service is needed. It is not stored.
 - Rooms live in memory: run **one** server process (no `--workers`).
 - For real users, run `npm run build` in `frontend` and let the backend serve it, without `--reload` or the Vite dev server.
 

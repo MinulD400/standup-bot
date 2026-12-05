@@ -47,13 +47,15 @@ def test_one_room_only_host_starts_and_people_take_turns():
             members = live.receive_json()["room"]["members"]
             assert members[1]["talking"] is True
 
-            with client.websocket_connect("/ws/room") as other:  # voice set-up is passed to one person
+            with client.websocket_connect("/ws/room") as other:  # voice is passed to the others
                 other.send_json({"token": host["X-Room-Token"]})
-                other.send_json({"type": "signal", "to": members[1]["id"], "data": {"candidate": "c"}})
-                message = live.receive_json()
-                while message["type"] != "signal":
-                    message = live.receive_json()
-                assert message == {"type": "signal", "from": members[0]["id"], "data": {"candidate": "c"}}
+                assert other.receive_json()["type"] == "room"
+                other.send_bytes(b"x" * 5000)  # too big: dropped
+                other.send_bytes(b"sound")
+                message = live.receive()
+                while message.get("bytes") is None:
+                    message = live.receive()
+                assert message["bytes"] == members[0]["id"].encode() + b"sound"
 
         audio = {"Content-Type": "audio/webm"}
         assert client.post("/api/room/listen", content=b"a", headers={**guest, **audio}).status_code == 409
