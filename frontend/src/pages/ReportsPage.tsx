@@ -24,6 +24,7 @@ import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded';
 import AutoFixHighOutlinedIcon from '@mui/icons-material/AutoFixHighOutlined';
 import AssignmentTurnedInOutlinedIcon from '@mui/icons-material/AssignmentTurnedInOutlined';
 import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
+import PictureAsPdfRoundedIcon from '@mui/icons-material/PictureAsPdfRounded';
 import { api } from '../services/api';
 import { IssueKeyBadge, StatusPill, UserAvatar } from '../components/StatusChip';
 import type { ApprovedReport, ReportListItem } from '../types';
@@ -86,6 +87,306 @@ function reportToMarkdown(r: ApprovedReport): string {
 }
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+function esc(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildReportPrintHtml(r: ApprovedReport): string {
+  const logoUrl = `${window.location.origin}/logo.webp`;
+
+  const participantsHtml = r.summary_document
+    ? `
+      <section class="section card">
+        <div class="section-label">Summary (AI-written)</div>
+        <div class="pre-text">${esc(r.summary_document)}</div>
+      </section>`
+    : r.participants
+        .map((p) => {
+          const rows: string[] = [];
+          p.verified.forEach((line) =>
+            rows.push(`<div class="row row-success"><strong>Verified:</strong> ${esc(line)}</div>`)
+          );
+          p.reported.forEach((line) =>
+            rows.push(`<div class="row row-neutral"><strong>Reported:</strong> ${esc(line)}</div>`)
+          );
+          p.needs_confirmation.forEach((line) =>
+            rows.push(`<div class="row row-warn"><strong>Needs confirmation:</strong> ${esc(line)}</div>`)
+          );
+          p.today_plan.forEach((line) =>
+            rows.push(`<div class="row row-primary"><strong>Today:</strong> ${esc(line)}</div>`)
+          );
+          p.blockers.forEach((b) =>
+            rows.push(
+              `<div class="row row-error"><strong>Blocker:</strong> ${esc(b.description)}${
+                b.related_team ? ` (${esc(b.related_team)})` : ''
+              }</div>`
+            )
+          );
+          p.suggested_jira_updates.forEach((s) =>
+            rows.push(
+              `<div class="row row-info"><span class="badge">${esc(s.issue_key)}</span> ${esc(
+                s.current_status ?? '?'
+              )} &rarr; <strong>${esc(s.suggested_status)}</strong></div>`
+            )
+          );
+          return `
+            <section class="card participant-card">
+              <div class="card-head">
+                <div class="participant-name">${esc(p.participant)}</div>
+                <span class="status-pill">${esc(p.status)}</span>
+              </div>
+              <div class="rows">${rows.join('') || '<div class="muted">No items recorded.</div>'}</div>
+            </section>`;
+        })
+        .join('');
+
+  const notesParticipants = r.participants.filter((p) => p.notes?.length);
+  const notesHtml = notesParticipants.length
+    ? `
+      <section class="section">
+        <h2 class="section-title">Participant Notes &amp; Captions</h2>
+        ${notesParticipants
+          .map(
+            (p) => `
+          <div class="notes-group">
+            <div class="notes-speaker">${esc(p.participant)}</div>
+            ${(p.notes ?? [])
+              .map((raw) => {
+                const { issueKey, label, body } = parseNote(raw);
+                const tags = [
+                  issueKey ? `<span class="badge">${esc(issueKey)}</span>` : '',
+                  label ? `<span class="tag">${esc(label)}</span>` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+                return `
+                  <div class="note-card${issueKey ? ' has-key' : ''}">
+                    ${tags ? `<div class="note-tags">${tags}</div>` : ''}
+                    <div class="note-body">${esc(body)}</div>
+                  </div>`;
+              })
+              .join('')}
+          </div>`
+          )
+          .join('')}
+      </section>`
+    : '';
+
+  const actionsHtml = r.action_items.length
+    ? `
+      <section class="section card">
+        <h2 class="section-title">Action Items</h2>
+        <ul class="action-list">${r.action_items.map((a) => `<li>${esc(a)}</li>`).join('')}</ul>
+      </section>`
+    : '';
+
+  const organiserHtml = r.organiser_notes
+    ? `
+      <section class="section card">
+        <h2 class="section-title">Organiser Notes</h2>
+        <div class="pre-text">${esc(r.organiser_notes)}</div>
+      </section>`
+    : '';
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>${esc(r.title)} — ${esc(r.date)}</title>
+  <style>
+    @page { size: A4; margin: 16mm; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      color: #0f172a;
+      background: #ffffff;
+      font-size: 13px;
+      line-height: 1.55;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+      border-bottom: 2px solid #e2e8f0;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand img { width: 38px; height: 38px; border-radius: 8px; object-fit: contain; }
+    h1 { margin: 0; font-size: 20px; font-weight: 700; color: #0f172a; }
+    .meta { margin-top: 3px; font-size: 12px; color: #475569; }
+    .date-pill {
+      font-size: 11px;
+      font-weight: 600;
+      color: #4f46e5;
+      background: #eef2ff;
+      border: 1px solid #c7d2fe;
+      padding: 4px 10px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .summary-box {
+      padding: 14px 16px;
+      margin-bottom: 18px;
+      border-radius: 10px;
+      background: #f0f9ff;
+      border: 1px solid #bae6fd;
+      border-left: 4px solid #0284c7;
+    }
+    .section-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #0369a1;
+      margin-bottom: 4px;
+    }
+    .section { margin-top: 18px; }
+    .section-title { margin: 0 0 10px; font-size: 15px; font-weight: 700; color: #0f172a; }
+    .card {
+      padding: 14px 16px;
+      border-radius: 10px;
+      border: 1px solid #e2e8f0;
+      background: #ffffff;
+      margin-bottom: 12px;
+      break-inside: avoid;
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .participant-name { font-size: 14px; font-weight: 700; }
+    .status-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: #f1f5f9;
+      color: #334155;
+      text-transform: capitalize;
+    }
+    .rows { display: flex; flex-direction: column; gap: 7px; }
+    .row { padding: 7px 10px; border-radius: 7px; font-size: 12.5px; }
+    .row-success { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+    .row-neutral { background: #f8fafc; border: 1px solid #e2e8f0; color: #334155; }
+    .row-warn { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+    .row-primary { background: #eef2ff; border: 1px solid #c7d2fe; color: #3730a3; }
+    .row-error { background: #fff1f2; border: 1px solid #fecdd3; color: #9f1239; }
+    .row-info { background: #f0f9ff; border: 1px solid #bae6fd; color: #075985; }
+    .badge {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 5px;
+      background: #e0e7ff;
+      color: #3730a3;
+      border: 1px solid #c7d2fe;
+    }
+    .tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 8px;
+      border-radius: 999px;
+      background: #f1f5f9;
+      color: #475569;
+    }
+    .notes-group { margin-bottom: 14px; }
+    .notes-speaker { font-size: 13px; font-weight: 700; margin-bottom: 8px; color: #1e293b; }
+    .note-card {
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      border-radius: 8px;
+      border: 1px solid #e2e8f0;
+      border-left: 3px solid #94a3b8;
+      background: #f8fafc;
+      break-inside: avoid;
+    }
+    .note-card.has-key { border-left-color: #6366f1; }
+    .note-tags { margin-bottom: 6px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .note-body { white-space: pre-wrap; color: #1e293b; line-height: 1.6; }
+    .pre-text { white-space: pre-wrap; color: #1e293b; line-height: 1.65; }
+    .action-list { margin: 0; padding-left: 18px; }
+    .action-list li { margin-bottom: 4px; }
+    .muted { color: #64748b; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <img src="${esc(logoUrl)}" alt="DSA" />
+      <div>
+        <h1>${esc(r.title)}</h1>
+        <div class="meta">${esc(when(r.approved_at))} &middot; Approved by <strong>${esc(r.approved_by)}</strong></div>
+      </div>
+    </div>
+    <span class="date-pill">${esc(r.date)}</span>
+  </header>
+
+  <div class="summary-box">
+    <div class="section-label">Executive Summary</div>
+    <div>${esc(r.executive_summary)}</div>
+  </div>
+
+  ${participantsHtml}
+  ${notesHtml}
+  ${actionsHtml}
+  ${organiserHtml}
+</body>
+</html>`;
+}
+
+function exportReportPdf(r: ApprovedReport): void {
+  const iframe = document.createElement('iframe');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = '0';
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentDocument;
+  const win = iframe.contentWindow;
+  if (!doc || !win) {
+    iframe.remove();
+    return;
+  }
+
+  doc.open();
+  doc.write(buildReportPrintHtml(r));
+  doc.close();
+
+  const cleanup = () => {
+    window.setTimeout(() => iframe.remove(), 500);
+  };
+  win.addEventListener('afterprint', cleanup, { once: true });
+
+  const triggerPrint = () => {
+    win.focus();
+    win.print();
+  };
+  const img = doc.querySelector('img');
+  if (img && !img.complete) {
+    img.addEventListener('load', triggerPrint, { once: true });
+    img.addEventListener('error', triggerPrint, { once: true });
+  } else {
+    window.setTimeout(triggerPrint, 80);
+  }
+}
 
 export function ReportsPage({ initialReportId }: Props) {
   const [reports, setReports] = useState<ReportListItem[]>([]);
@@ -267,6 +568,14 @@ export function ReportsPage({ initialReportId }: Props) {
                       onClick={copyMarkdown}
                     >
                       {copied ? 'Copied' : 'Copy Markdown'}
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="contained"
+                      startIcon={<PictureAsPdfRoundedIcon />}
+                      onClick={() => exportReportPdf(selected)}
+                    >
+                      Export PDF
                     </Button>
                   </Stack>
                 </Stack>

@@ -47,7 +47,7 @@ _FIXED = re.compile(r"\b(done|fixed|updated|changed|moved|added|logged|check aga
 _ACCEPTS = re.compile(r"\b(ok(ay)?|yes|yeah|yep|sure|correct|confirm(ed)?|of course)\b", re.I)
 _NO_MORE = re.compile(r"\b(that'?s (all|it)|that is (all|it)|only (that|this|one|those)|just (that|this|one|those)|no other)\b", re.I)
 _CONFIRM_FIX = "Will you fix it?"
-CAPEX_CONTACT = "Rusiru aiya"  # who gives out CapEx codes
+CAPEX_CONTACT = "Sahani akka"  # who gives out CapEx codes
 _QUESTIONS = {
     DONE: "what was the last ticket you finished last sprint?",
     CURRENT: "Which ticket are you working on now?",

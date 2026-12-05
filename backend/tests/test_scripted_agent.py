@@ -125,7 +125,7 @@ def test_missing_capex_code_and_time_on_a_story():
     say("7")
     said = say("yes").say
     assert "assigned to you and the status is correct. Please fix:" in said
-    assert "There is no CapEx code, ask Rusiru aiya for it." in said
+    assert "There is no CapEx code, ask Sahani akka for it." in said
     assert "move it to its tasks or sub-tasks" in said and "work log" not in said
 
 
