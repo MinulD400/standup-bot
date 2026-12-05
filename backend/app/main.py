@@ -66,6 +66,7 @@ def create_app(container: Container | None = None) -> FastAPI:
             "teams_adapter_configured": container.adapter.configured,
             "ai": "llm" if s.llm_api_key else "rule-based",
             "persist_reports": s.persist_reports,
+            "voice": None if container.voice is None else container.voice.usage,
             "simulation_enabled": s.enable_simulation,
         }
 

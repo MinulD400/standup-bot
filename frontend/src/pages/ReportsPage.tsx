@@ -53,6 +53,7 @@ function reportToMarkdown(r: ApprovedReport): string {
     if (p.reported.length) lines.push('- **Reported:** ' + p.reported.join('; '));
     if (p.needs_confirmation.length) lines.push('- **Needs confirmation:** ' + p.needs_confirmation.join('; '));
     if (p.today_plan.length) lines.push('- **Today:** ' + p.today_plan.join('; '));
+    if (p.notes?.length) lines.push('- **Notes:** ' + p.notes.join('; '));
     if (p.blockers.length) lines.push('- **Blockers:** ' + p.blockers.map((b) => b.description).join('; '));
     lines.push('');
   }
@@ -64,6 +65,8 @@ function reportToMarkdown(r: ApprovedReport): string {
   }
   return lines.join('\n');
 }
+
+const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
 export function ReportsPage({ initialReportId }: Props) {
   const [reports, setReports] = useState<ReportListItem[]>([]);
@@ -128,7 +131,7 @@ export function ReportsPage({ initialReportId }: Props) {
                 sx={{ px: 2.25, py: 2, borderBottom: '1px solid rgba(148, 163, 184, 0.1)' }}
               >
                 <Typography variant="subtitle1" fontWeight={700}>
-                  Approved Reports
+                  Standup Reports
                 </Typography>
                 <Chip
                   size="small"
@@ -141,7 +144,7 @@ export function ReportsPage({ initialReportId }: Props) {
                 <Box sx={{ p: 3.5, textAlign: 'center' }}>
                   <DescriptionOutlinedIcon sx={{ fontSize: 34, color: 'text.disabled', mb: 1 }} />
                   <Typography variant="body2" color="text.secondary">
-                    No approved reports yet. Approve a standup session on the Live Standup screen.
+                    No reports yet. Each standup appears here.
                   </Typography>
                 </Box>
               ) : (
@@ -188,7 +191,7 @@ export function ReportsPage({ initialReportId }: Props) {
                               {r.title}
                             </Typography>
                             <Typography variant="caption" color="text.secondary" noWrap display="block">
-                              {r.date} · Approved by {r.approved_by}
+                              {when(r.approved_at)} · {r.approved_by}
                             </Typography>
                           </Box>
                         </Stack>
@@ -230,7 +233,7 @@ export function ReportsPage({ initialReportId }: Props) {
                       {selected.title}
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
-                      {selected.date} · Approved by <strong>{selected.approved_by}</strong>
+                      {when(selected.approved_at)} · <strong>{selected.approved_by}</strong>
                     </Typography>
                   </Box>
                   <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
@@ -369,6 +372,22 @@ export function ReportsPage({ initialReportId }: Props) {
                       </Stack>
                     </Box>
                   ))}
+
+                  {/* Their own words are not part of the AI summary, so they are always listed. */}
+                  {selected.participants.some((p) => p.notes?.length) && (
+                    <Box>
+                      <Typography variant="subtitle1" fontWeight={700} gutterBottom>
+                        Notes
+                      </Typography>
+                      {selected.participants.flatMap((p) =>
+                        (p.notes ?? []).map((note, i) => (
+                          <Typography key={`${p.participant}${i}`} variant="body2">
+                            <strong>{p.participant}</strong> · {note}
+                          </Typography>
+                        ))
+                      )}
+                    </Box>
+                  )}
 
                   {selected.action_items.length > 0 && (
                     <>

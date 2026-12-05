@@ -47,6 +47,14 @@ def test_one_room_only_host_starts_and_people_take_turns():
             members = live.receive_json()["room"]["members"]
             assert members[1]["talking"] is True
 
+            live.send_json({"type": "muted", "muted": True})
+            members = live.receive_json()["room"]["members"]
+            assert members[1]["muted"] is True and members[1]["talking"] is False
+
+            live.send_json({"type": "muted", "muted": False})
+            members = live.receive_json()["room"]["members"]
+            assert members[1]["muted"] is False
+
             with client.websocket_connect("/ws/room") as other:  # voice is passed to the others
                 other.send_json({"token": host["X-Room-Token"]})
                 assert other.receive_json()["type"] == "room"
@@ -155,3 +163,36 @@ def test_a_draft_report_is_ready_when_the_call_ends_and_approval_replaces_it():
         assert approved.status_code < 300, approved.text
         [final] = client.get("/api/reports").json()
         assert final["approved_by"] == "Boss"
+
+
+def test_text_reply_works_without_mic_or_transcriber():
+    container = make_container()
+    container.writer = FakeModel()
+    container.transcriber = None  # no STT configured; typed replies must still work
+    with TestClient(create_app(container)) as client:
+        tokens = []
+        for name in ("Ann", "Bob"):
+            person = client.post("/api/participants", json={"display_name": name}).json()
+            joined = client.post("/api/room/join", json={"participant_id": person["id"]}).json()
+            tokens.append({"X-Room-Token": joined["token"]})
+        host, guest = tokens
+
+        client.post("/api/room/start", headers=host)
+        assert client.post("/api/room/text", json={"text": "Hi"}, headers=guest).status_code == 409
+        assert client.post("/api/room/text", json={"text": "   "}, headers=host).status_code == 400
+
+        first_headers = {**host, "X-Clip-Id": "msg-1"}
+        res = client.post("/api/room/text", json={"text": "That is all, goodbye."}, headers=first_headers)
+        assert res.status_code == 200
+        assert res.json()["heard"] is True
+        assert any(c == {"who": "Ann", "text": "That is all, goodbye."} for c in res.json()["room"]["captions"])
+        assert res.json()["room"]["speaker"] == "Bob"
+
+        # Retrying the same clip id does not advance Bob's turn.
+        retry = client.post("/api/room/text", json={"text": "That is all, goodbye."}, headers=first_headers)
+        assert retry.status_code == 200
+        assert retry.json()["room"]["speaker"] == "Bob"
+
+        done = client.post("/api/room/text", json={"text": "All good, goodbye."}, headers=guest)
+        assert done.status_code == 200
+        assert done.json()["room"]["phase"] == "done"

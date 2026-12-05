@@ -28,7 +28,7 @@ class Participant(Base):
 
 
 class Meeting(Base):
-    """Meeting metadata only. No audio, transcript or raw utterances are ever stored here."""
+    """Meeting metadata only. No audio or transcript is ever stored here."""
 
     __tablename__ = "meetings"
 
@@ -44,7 +44,10 @@ class Meeting(Base):
 
 
 class Report(Base):
-    """An organiser-approved summary (written only when DSA_PERSIST_REPORTS is enabled)."""
+    """A standup's record, saved automatically or approved by the organiser (only with DSA_PERSIST_REPORTS).
+
+    It includes what people said about their work and "anything else", word for word.
+    """
 
     __tablename__ = "reports"
 

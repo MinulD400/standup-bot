@@ -16,8 +16,10 @@ from app.integrations.http import kept_open
 
 # "Start date" is a custom field whose id can differ between Jira sites.
 START_FIELD = os.environ.get("JIRA_START_FIELD", "").strip() or "customfield_10015"
+# The CapEx code is the "Project Code" list on this site.
+CAPEX_FIELD = os.environ.get("JIRA_CAPEX_FIELD", "").strip() or "customfield_10741"
 ISSUE_FIELDS = ["summary", "status", "assignee", "priority", "description", "updated", "issuetype",
-                "labels", "duedate", "timespent", START_FIELD]
+                "labels", "duedate", "timespent", START_FIELD, CAPEX_FIELD]
 REQUIRED_LABEL = os.environ.get("JIRA_REQUIRED_LABEL", "").strip() or "agent"  # finished work needs a label containing this
 _NO_WORK_LOG = {"story", "epic"}  # time is logged on their tasks and sub-tasks instead
 _ISSUE_KEY = re.compile(r"^[A-Z][A-Z0-9_]+-\d+$")
@@ -51,6 +53,8 @@ class JiraIssue:
     start_date: str | None = None
     due_date: str | None = None
     time_spent: int = 0  # seconds logged
+    assignee_id: str | None = None
+    capex_code: str | None = None
 
     @property
     def takes_work_logs(self) -> bool:
@@ -178,6 +182,8 @@ def _parse_issue(raw: dict[str, Any]) -> JiraIssue:
         start_date=fields.get(START_FIELD),
         due_date=fields.get("duedate"),
         time_spent=fields.get("timespent") or 0,
+        assignee_id=(fields.get("assignee") or {}).get("accountId"),
+        capex_code=(fields.get(CAPEX_FIELD) or {}).get("value"),
     )
 
 

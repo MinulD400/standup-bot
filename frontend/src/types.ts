@@ -10,6 +10,7 @@ export type ConversationState =
 export type VerificationState = 'reported' | 'verified' | 'needs_confirmation' | 'confirmed';
 
 export interface HealthStatus {
+  voice?: { requests_left?: number; requests_limit?: number; error?: string } | null;
   status: string;
   jira_configured: boolean;
   jira_read_only: boolean;
@@ -120,6 +121,7 @@ export interface ReportListItem {
 }
 
 export interface ParticipantSummary {
+  notes?: string[]; // their own words
   participant: string;
   status: string;
   reported: string[];

@@ -25,6 +25,7 @@ import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import PersonAddOutlinedIcon from '@mui/icons-material/PersonAddOutlined';
 import CloudDoneOutlinedIcon from '@mui/icons-material/CloudDoneOutlined';
 import HeadsetMicOutlinedIcon from '@mui/icons-material/HeadsetMicOutlined';
+import RecordVoiceOverOutlinedIcon from '@mui/icons-material/RecordVoiceOverOutlined';
 import PsychologyOutlinedIcon from '@mui/icons-material/PsychologyOutlined';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
 import GroupOutlinedIcon from '@mui/icons-material/GroupOutlined';
@@ -82,7 +83,20 @@ function IntegrationRow({
   );
 }
 
+// Groq does not tell us the plan's name, only what is left of its limits.
+function voiceRow(voice: HealthStatus['voice']) {
+  if (!voice) return { text: 'Not set up: each browser speaks', badge: 'Off', tone: 'neutral' as const };
+  if (voice.error) return { text: `Last request refused: ${voice.error}`, badge: 'Refused', tone: 'warning' as const };
+  if (voice.requests_left === undefined) return { text: 'Not used since the server started', badge: 'Ready', tone: 'info' as const };
+  return {
+    text: `${voice.requests_left} of ${voice.requests_limit} requests left today, as of the last line`,
+    badge: voice.requests_left > 20 ? 'OK' : 'Low',
+    tone: voice.requests_left > 20 ? ('success' as const) : ('warning' as const),
+  };
+}
+
 export function SettingsPage({ health }: Props) {
+  const voice = voiceRow(health?.voice);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -184,6 +198,13 @@ export function SettingsPage({ health }: Props) {
                   badgeTone="primary"
                 />
                 <IntegrationRow
+                  icon={<RecordVoiceOverOutlinedIcon fontSize="small" />}
+                  title="Natural Voice (Groq)"
+                  description={voice.text}
+                  badgeLabel={voice.badge}
+                  badgeTone={voice.tone}
+                />
+                <IntegrationRow
                   icon={<ShieldOutlinedIcon fontSize="small" />}
                   title="Report Persistence"
                   description="Compliance retention policy"
@@ -191,6 +212,16 @@ export function SettingsPage({ health }: Props) {
                   badgeTone={health?.persist_reports ? 'warning' : 'success'}
                 />
               </Stack>
+
+              <Button
+                size="small"
+                href="https://console.groq.com/settings/limits"
+                target="_blank"
+                rel="noreferrer"
+                sx={{ mt: 1.5 }}
+              >
+                See your Groq plan and limits
+              </Button>
 
               <Alert severity="warning" sx={{ mt: 2.5 }}>
                 <strong>Teams Privacy Constraint:</strong> Microsoft Cloud Communications API terms restrict persisting

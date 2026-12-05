@@ -25,5 +25,7 @@ services:
         sync: false
       - key: DSA_LLM_MODEL
         sync: false
+      - key: JIRA_PROJECT_KEY
+        value: "TAL"
       - key: DSA_PERSIST_REPORTS
-        value: "false"
+        value: "true"

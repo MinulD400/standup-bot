@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.agents.progress import step
@@ -13,6 +15,9 @@ from app.schemas.report import ApprovedReport, ParticipantSummary, ReportBlocker
 from app.schemas.standup import ParticipantUpdate, VerificationState
 from app.services.container import Container
 from app.services.errors import ConflictError, NotFoundError
+
+
+log = logging.getLogger("uvicorn.error")
 
 
 def _line(key: str | None, text: str) -> str:
@@ -48,6 +53,7 @@ def summarise_participant(update: ParticipantUpdate) -> ParticipantSummary:
             summary.verified.append(f"Jira OK - {check}")
         else:
             summary.needs_confirmation.append(f"Jira to fix - {check}")
+    summary.notes = list(update.notes)
     summary.blockers = list(update.blockers)
     summary.suggested_jira_updates = list(update.suggested_jira_updates)
     return summary
@@ -97,12 +103,34 @@ def _drop_drafts(container: Container, meeting_id: str) -> None:
 def save_draft(container: Container, meeting: Meeting) -> None:
     """Show the organiser a report as soon as the call ends. Kept in memory only until it is approved."""
     session = container.sessions.get(meeting.id)
-    if session is None:
+    if session is None or container.settings.persist_reports:  # save_record has it in the database
         return
     report = build_report(meeting, list(session.agent.updates.values()), DRAFT, None)
     report.title = f"DRAFT: {report.title}"
     _drop_drafts(container, meeting.id)
     container.memory_reports[report.id] = report
+
+
+AUTOMATIC = "saved automatically"
+
+
+def save_record(container: Container, db: Session, meeting: Meeting) -> None:
+    """One database row per meeting, rewritten as the standup goes, so a call cut short is still kept."""
+    session = container.sessions.get(meeting.id)
+    if session is None or not container.settings.persist_reports:
+        return
+    report = build_report(meeting, list(session.agent.updates.values()), AUTOMATIC, None)
+    started = meeting.started_at or meeting.created_at
+    if started.tzinfo is None:  # SQLite forgets that the time was UTC
+        started = started.replace(tzinfo=timezone.utc)
+    report.id, report.approved_at, report.persisted = meeting.id, started, True
+    try:
+        db.merge(Report(id=report.id, meeting_id=meeting.id, approved_by=AUTOMATIC, approved_at=started,
+                        content=report.model_dump(mode="json")))
+        db.commit()
+    except SQLAlchemyError as exc:  # the standup goes on; the next answer tries again
+        db.rollback()
+        log.warning("Could not save the standup record (%s).", type(exc).__name__)
 
 
 def approve(container: Container, db: Session, meeting: Meeting, approved_by: str, notes: str | None) -> ApprovedReport:
@@ -115,10 +143,14 @@ def approve(container: Container, db: Session, meeting: Meeting, approved_by: st
     _drop_drafts(container, meeting.id)
     if container.writer is not None:
         step("Writing the team summary")
-        report.summary_document = container.writer.summarise(
-            report.model_dump(mode="json", include={"title", "date", "participants", "blockers", "action_items"})
-        )
+        facts = report.model_dump(mode="json", include={"title", "date", "participants", "blockers", "action_items"})
+        for person in facts["participants"]:
+            del person["notes"]  # their own words stay with us
+        report.summary_document = container.writer.summarise(facts)
     if container.settings.persist_reports:
+        automatic = db.get(Report, meeting.id)
+        if automatic is not None:  # the approved report takes its place
+            db.delete(automatic)
         report.persisted = True
         db.add(Report(id=report.id, meeting_id=meeting.id, approved_by=approved_by, approved_at=report.approved_at,
                       content=report.model_dump(mode="json")))

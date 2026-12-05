@@ -8,6 +8,7 @@ import {
   Chip,
   CircularProgress,
   CssBaseline,
+  IconButton,
   MenuItem,
   Paper,
   Stack,
@@ -23,6 +24,7 @@ import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import MicIcon from '@mui/icons-material/Mic';
 import MicOffIcon from '@mui/icons-material/MicOff';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
+import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import SkipNextIcon from '@mui/icons-material/SkipNext';
 import SubtitlesOutlinedIcon from '@mui/icons-material/SubtitlesOutlined';
 import { fetchRetry, type RetryOptions } from '../services/retry';
@@ -40,13 +42,14 @@ type RoomView = {
   speaker: string | null;
   steps: { text: string; seconds: number | null }[];
   captions: { who: string; text: string }[];
-  members: { id: string; name: string; host: boolean; talking: boolean }[];
+  members: { id: string; name: string; host: boolean; talking: boolean; muted?: boolean }[];
   you: { id: string; name: string; host: boolean; your_turn: boolean };
 };
 
 const SILENCE_MS = 3000; // pause that ends your turn; long enough to stop and think
 const LOUDNESS = 0.02; // microphone level that counts as speech
-const NO_ANSWER_MS = 20000; // silence on your turn after which the question is asked again
+const NO_ANSWER_MS = 7000; // silence on your turn after which the question is asked again
+const NO_ANSWER_COUNTDOWN_S = 7; // visible 7..1 countdown before the assistant steps back in
 const MAX_REPEATS = 2;
 
 // Ring that pulses around whoever is talking.
@@ -227,6 +230,7 @@ function Tile({
   color = ASSISTANT_COLOR,
   isAssistant = false,
   highlight = false,
+  isMuted = false,
 }: {
   name: string;
   active: boolean;
@@ -235,7 +239,10 @@ function Tile({
   color?: string;
   isAssistant?: boolean;
   highlight?: boolean;
+  isMuted?: boolean;
 }) {
+  const mutedGray = !isAssistant && isMuted;
+  const effectiveActive = mutedGray ? false : active;
   return (
     <Paper
       elevation={0}
@@ -250,22 +257,27 @@ function Tile({
         justifyContent: 'center',
         gap: 1.5,
         borderRadius: 4,
-        bgcolor: isAssistant ? '#141229' : '#111827',
+        bgcolor: mutedGray ? '#1c1f24' : isAssistant ? '#141229' : '#111827',
         border: '1px solid',
-        borderColor: active
-          ? alpha(color, 0.85)
-          : highlight
-            ? alpha(color, 0.5)
-            : isAssistant
-              ? alpha(ASSISTANT_COLOR, 0.35)
-              : 'rgba(148, 163, 184, 0.14)',
-        backgroundImage: isAssistant
-          ? `radial-gradient(circle at 50% 0%, ${alpha(ASSISTANT_COLOR, active ? 0.36 : 0.22)} 0%, transparent 72%)`
-          : `radial-gradient(circle at 50% 0%, ${alpha(color, active ? 0.26 : 0.12)} 0%, transparent 70%)`,
-        boxShadow: active
+        borderColor: mutedGray
+          ? 'rgba(148, 163, 184, 0.22)'
+          : effectiveActive
+            ? alpha(color, 0.85)
+            : highlight
+              ? alpha(color, 0.5)
+              : isAssistant
+                ? alpha(ASSISTANT_COLOR, 0.35)
+                : 'rgba(148, 163, 184, 0.14)',
+        backgroundImage: mutedGray
+          ? 'none'
+          : isAssistant
+            ? `radial-gradient(circle at 50% 0%, ${alpha(ASSISTANT_COLOR, effectiveActive ? 0.36 : 0.22)} 0%, transparent 72%)`
+            : `radial-gradient(circle at 50% 0%, ${alpha(color, effectiveActive ? 0.26 : 0.12)} 0%, transparent 70%)`,
+        boxShadow: effectiveActive
           ? `0 0 0 1px ${alpha(color, 0.45)}, 0 14px 36px -12px ${alpha(color, 0.45)}`
           : '0 8px 24px -16px rgba(0, 0, 0, 0.7)',
-        transition: 'border-color 200ms ease, box-shadow 200ms ease, background-image 200ms ease',
+        opacity: mutedGray ? 0.82 : 1,
+        transition: 'border-color 200ms ease, box-shadow 200ms ease, background-color 200ms ease, opacity 200ms ease',
       }}
     >
       {isAssistant && (
@@ -286,45 +298,92 @@ function Tile({
           }}
         />
       )}
-      {active && (
-        <Box sx={{ position: 'absolute', top: 14, right: 14 }}>
-          <VoiceWave color={isAssistant ? '#c4b5fd' : color} />
-        </Box>
-      )}
-      <Box
-        sx={{
-          p: 0.6,
-          borderRadius: '50%',
-          background: isAssistant
-            ? `linear-gradient(135deg, #8b5cf6 0%, #38bdf8 100%)`
-            : `linear-gradient(135deg, ${color} 0%, ${alpha(color, 0.35)} 100%)`,
-          '--ring': color,
-          '--ring-soft': alpha(color, 0.55),
-          animation: active ? `${glow} 1.15s ease-in-out infinite` : 'none',
-          '@media (prefers-reduced-motion: reduce)': {
-            animation: 'none',
-            boxShadow: active ? `0 0 0 4px ${color}` : 'none',
-          },
-        }}
-      >
-        <Avatar
-          src={picture}
-          alt={name}
+      {mutedGray ? (
+        <Box
+          aria-label="Muted"
           sx={{
-            width: 88,
-            height: 88,
-            fontSize: 30,
-            fontWeight: 700,
-            letterSpacing: '0.02em',
-            color: '#fff',
-            bgcolor: picture ? '#0f172a' : color,
-            border: '2px solid #0b1020',
+            position: 'absolute',
+            top: 12,
+            right: 12,
+            width: 30,
+            height: 30,
+            borderRadius: '50%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            bgcolor: 'rgba(239, 68, 68, 0.18)',
+            border: '1px solid rgba(239, 68, 68, 0.4)',
+            color: '#fca5a5',
           }}
         >
-          {initials(name)}
-        </Avatar>
+          <MicOffIcon sx={{ fontSize: 16 }} />
+        </Box>
+      ) : (
+        effectiveActive && (
+          <Box sx={{ position: 'absolute', top: 14, right: 14 }}>
+            <VoiceWave color={isAssistant ? '#c4b5fd' : color} />
+          </Box>
+        )
+      )}
+      <Box sx={{ position: 'relative' }}>
+        <Box
+          sx={{
+            p: 0.6,
+            borderRadius: '50%',
+            background: mutedGray
+              ? 'linear-gradient(135deg, #64748b 0%, #334155 100%)'
+              : isAssistant
+                ? `linear-gradient(135deg, #8b5cf6 0%, #38bdf8 100%)`
+                : `linear-gradient(135deg, ${color} 0%, ${alpha(color, 0.35)} 100%)`,
+            '--ring': color,
+            '--ring-soft': alpha(color, 0.55),
+            animation: effectiveActive ? `${glow} 1.15s ease-in-out infinite` : 'none',
+            '@media (prefers-reduced-motion: reduce)': {
+              animation: 'none',
+              boxShadow: effectiveActive ? `0 0 0 4px ${color}` : 'none',
+            },
+          }}
+        >
+          <Avatar
+            src={picture}
+            alt={name}
+            sx={{
+              width: 88,
+              height: 88,
+              fontSize: 30,
+              fontWeight: 700,
+              letterSpacing: '0.02em',
+              color: mutedGray ? '#cbd5e1' : '#fff',
+              bgcolor: mutedGray ? '#374151' : picture ? '#0f172a' : color,
+              border: '2px solid #0b1020',
+            }}
+          >
+            {initials(name)}
+          </Avatar>
+        </Box>
+        {mutedGray && (
+          <Box
+            aria-hidden="true"
+            sx={{
+              position: 'absolute',
+              right: 2,
+              bottom: 2,
+              width: 28,
+              height: 28,
+              borderRadius: '50%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              bgcolor: '#374151',
+              border: '2px solid #1c1f24',
+              color: '#f87171',
+            }}
+          >
+            <MicOffIcon sx={{ fontSize: 15 }} />
+          </Box>
+        )}
       </Box>
-      <Typography variant="subtitle1" fontWeight={700} sx={{ color: '#f8fafc', textAlign: 'center' }}>
+      <Typography variant="subtitle1" fontWeight={700} sx={{ color: mutedGray ? '#94a3b8' : '#f8fafc', textAlign: 'center' }}>
         {name}
       </Typography>
       {badges.length > 0 && (
@@ -425,6 +484,9 @@ export function PortalPage({ roomName }: { roomName: string }) {
   const [retry, setRetry] = useState(0);
   const [joining, setJoining] = useState(false);
   const [acting, setActing] = useState<'start' | 'skip' | null>(null);
+  const [typedReply, setTypedReply] = useState('');
+  const [micAvailable, setMicAvailable] = useState(true);
+  const [micNotice, setMicNotice] = useState<string | null>(null);
 
   const tokenRef = useRef('');
   const stream = useRef<MediaStream | null>(null);
@@ -436,11 +498,13 @@ export function PortalPage({ roomName }: { roomName: string }) {
   const repeats = useRef(0); // times it has been asked again
   const socket = useRef<WebSocket | null>(null);
   const quietMic = useRef(false); // your microphone is switched off at the moment
+  const typingRef = useRef(false); // user is typing a reply, so don't auto-send or nudge
   const announcedSpeaker = useRef('');
   const waitSaid = useRef(false);
   const captionsEndRef = useRef<HTMLDivElement | null>(null);
   const [notices, setNotices] = useState(0); // short notices being spoken here
   const [countdown, setCountdown] = useState<{ name: string; n: number } | null>(null); // shown as a turn begins
+  const [noResponseSec, setNoResponseSec] = useState<number | null>(null); // 7..1 before assistant steps back in
 
   useEffect(() => {
     let again = 0;
@@ -483,8 +547,9 @@ export function PortalPage({ roomName }: { roomName: string }) {
   // microphone, and not while the assistant is working or talking. Before and after, everyone can talk.
   const inStandup = room?.phase === 'running';
   const hasFloor = !inStandup || Boolean(room?.you.your_turn && !room.busy && !sending);
-  const micLive = hasFloor && !muted && !speaking && !announcing;
+  const micLive = micAvailable && hasFloor && !muted && !speaking && !announcing;
   quietMic.current = !micLive;
+  typingRef.current = typedReply.trim().length > 0;
 
   // Spoken by the browser itself, so it starts at once and needs no server.
   // The assistant's next line, and so the microphone, waits for this and anything already being waited for.
@@ -569,6 +634,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
   function stopRecording(send: boolean) {
     window.clearInterval(timer.current);
     setRecording(false);
+    setNoResponseSec(null);
     const active = recorder.current;
     recorder.current = null;
     if (!active || active.state === 'inactive') return;
@@ -594,6 +660,10 @@ export function PortalPage({ roomName }: { roomName: string }) {
     startedSeq.current = 0;
     announcedSpeaker.current = '';
     setCountdown(null);
+    setNoResponseSec(null);
+    setTypedReply('');
+    setMicAvailable(true);
+    setMicNotice(null);
   }
 
   const refresh = useCallback(async () => {
@@ -618,7 +688,10 @@ export function PortalPage({ roomName }: { roomName: string }) {
       const ws = new WebSocket(`${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws/room`);
       socket.current = ws;
       ws.binaryType = 'arraybuffer';
-      ws.onopen = () => ws.send(JSON.stringify({ token }));
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ token }));
+        ws.send(JSON.stringify({ type: 'muted', muted: muted || !micAvailable }));
+      };
       ws.onmessage = (event) => {
         if (token !== tokenRef.current) return;
         if (event.data instanceof ArrayBuffer) return voice.onAudio(event.data);
@@ -645,6 +718,13 @@ export function PortalPage({ roomName }: { roomName: string }) {
       window.removeEventListener('pagehide', bye);
     };
   }, [token]);
+
+  // Let everyone in the room see when you mute or unmute.
+  useEffect(() => {
+    if (socket.current?.readyState === WebSocket.OPEN) {
+      socket.current.send(JSON.stringify({ type: 'muted', muted: muted || !micAvailable }));
+    }
+  }, [muted, micAvailable]);
 
   // Tell everyone when the turn passes. The server says who is next before their greeting is ready.
   // (Declared before the effect below, so the notice comes before the assistant's line.)
@@ -698,9 +778,9 @@ export function PortalPage({ roomName }: { roomName: string }) {
     const seq = startedSeq.current;
     stopRecording(false);
     setSpeaking(true);
-    // A short nudge, not the whole question again.
-    const nudge = repeats.current === 1 ? "Sorry, I didn't catch that." : 'Take your time. Just say it when you are ready.';
-    void browserSay(nudge).then(() => {
+    // Only the question itself, in the assistant's usual voice, not the remarks before it.
+    const question = line.current.join(' ').split(/(?<=[.?!])\s+/).pop()!;
+    void say(audio.current, tokenRef.current, [question]).then(() => {
       if (startedSeq.current === seq) setSpeaking(false);
     });
   }
@@ -722,15 +802,33 @@ export function PortalPage({ roomName }: { roomName: string }) {
     let spoke = false;
     let quietSince = Date.now();
     timer.current = window.setInterval(() => {
+      if (typingRef.current) {
+        quietSince = Date.now();
+        setNoResponseSec((prev) => (prev === null ? prev : null));
+        return;
+      }
       analyser.getFloatTimeDomainData(samples);
       const level = Math.sqrt(samples.reduce((sum, s) => sum + s * s, 0) / samples.length);
       if (level > LOUDNESS) {
         spoke = true;
         quietSince = Date.now();
+        setNoResponseSec((prev) => (prev === null ? prev : null));
       } else if (spoke && Date.now() - quietSince > SILENCE_MS) {
+        setNoResponseSec(null);
         stopRecording(true);
-      } else if (!spoke && !quietMic.current && repeats.current < MAX_REPEATS && Date.now() - quietSince > NO_ANSWER_MS) {
-        askAgain();
+      } else if (!spoke && !quietMic.current && repeats.current < MAX_REPEATS) {
+        const remainingMs = NO_ANSWER_MS - (Date.now() - quietSince);
+        if (remainingMs <= 0) {
+          setNoResponseSec(null);
+          askAgain();
+        } else if (remainingMs <= NO_ANSWER_COUNTDOWN_S * 1000) {
+          const secs = Math.ceil(remainingMs / 1000);
+          setNoResponseSec((prev) => (prev === secs ? prev : secs));
+        } else {
+          setNoResponseSec((prev) => (prev === null ? prev : null));
+        }
+      } else {
+        setNoResponseSec((prev) => (prev === null ? prev : null));
       }
     }, 100);
   }
@@ -768,15 +866,54 @@ export function PortalPage({ roomName }: { roomName: string }) {
     setRetry((n) => n + 1);
   }
 
+  const canDraftText = Boolean(room && room.phase === 'running' && room.you.your_turn);
+  const canSendText = Boolean(canDraftText && !room?.busy && !speaking && !announcing && !sending);
+
+  async function sendText() {
+    const text = typedReply.trim();
+    if (!text || !canSendText || !tokenRef.current) return;
+    stopRecording(false);
+    setSending(true);
+    setTypedReply('');
+    setError(null);
+    try {
+      const answer = await call<{ heard: boolean; room?: RoomView }>(
+        '/api/room/text',
+        tokenRef.current,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Clip-Id': `${clientId}-txt-${Date.now()}` },
+          body: JSON.stringify({ text }),
+        },
+        { tries: 4, timeoutMs: 10000, alsoRetry: [423] }
+      );
+      if (answer.room) setRoom(answer.room);
+    } catch (e) {
+      const late = (e as { status?: number }).status === 409;
+      if (!late) setTypedReply(text);
+      setError(late ? 'Your reply arrived after your turn had ended.' : `${(e as Error).message} Please try sending again.`);
+      await refresh();
+    }
+    setSending(false);
+    setRetry((n) => n + 1);
+  }
+
   async function join() {
     setError(null);
+    setMicNotice(null);
     setJoining(true);
     // Phones only let the browser's own voice speak later if it is first used straight from a tap.
     window.speechSynthesis.speak(new SpeechSynthesisUtterance(''));
     try {
-      stream.current = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-      });
+      let hasMic = true;
+      try {
+        stream.current = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+        });
+      } catch {
+        stream.current = null;
+        hasMic = false;
+      }
       audio.current = new AudioContext();
       void audio.current.resume(); // allowed here, straight after the click on Join
       const res = await fetchRetry(
@@ -792,7 +929,9 @@ export function PortalPage({ roomName }: { roomName: string }) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
       tokenRef.current = data.token;
-      setMuted(false);
+      setMicAvailable(hasMic);
+      setMuted(!hasMic);
+      if (!hasMic) setMicNotice('Microphone unavailable — you can still type your replies in the Captions panel.');
       setToken(data.token);
     } catch (e) {
       leave();
@@ -832,7 +971,9 @@ export function PortalPage({ roomName }: { roomName: string }) {
         : host
           ? `Waiting for ${host} to start the standup`
           : 'Waiting for the host to join';
-    else status = room.you.your_turn ? 'Your turn — speak now' : `${room.speaker}'s turn — your mic is off`;
+    else status = room.you.your_turn
+      ? (micAvailable && !muted ? 'Your turn — speak or type below' : 'Your turn — type your reply below')
+      : `${room.speaker}'s turn — your mic is off`;
   }
 
   const statusTone =
@@ -845,7 +986,10 @@ export function PortalPage({ roomName }: { roomName: string }) {
   const assistantBadges: TileBadge[] = [
     ...(speaking ? [{ label: 'Speaking', tone: 'ai' as const }] : []),
     ...(!speaking && (room?.busy || sending) ? [{ label: 'Thinking…', tone: 'ai' as const }] : []),
-    ...(!speaking && !room?.busy && !sending ? [{ label: 'Ready', tone: 'muted' as const }] : []),
+    ...(!speaking && !room?.busy && !sending && noResponseSec !== null
+      ? [{ label: `Stepping in: ${noResponseSec}s`, tone: 'ai' as const }]
+      : []),
+    ...(!speaking && !room?.busy && !sending && noResponseSec === null ? [{ label: 'Ready', tone: 'muted' as const }] : []),
   ];
 
   return (
@@ -931,6 +1075,11 @@ export function PortalPage({ roomName }: { roomName: string }) {
         {error && (
           <Alert severity="error" onClose={() => setError(null)} sx={{ maxWidth: 720, mx: 'auto', width: '100%' }}>
             {error}
+          </Alert>
+        )}
+        {token && micNotice && (
+          <Alert severity="info" onClose={() => setMicNotice(null)} sx={{ maxWidth: 720, mx: 'auto', width: '100%' }}>
+            {micNotice}
           </Alert>
         )}
 
@@ -1055,7 +1204,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
               >
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.55 }}>
                   Others hear you before and after the standup; during it, only while it is your turn. You will talk with an AI assistant. Your answers are sent to an AI provider to be converted to text, shown as
-                  captions to everyone in the room, and summarised for the organiser. Use headphones if you can.
+                  captions to everyone in the room, and summarised for the organiser. Your report, including what you say about your work, is saved. Use headphones if you can.
                 </Typography>
               </Box>
 
@@ -1112,6 +1261,45 @@ export function PortalPage({ roomName }: { roomName: string }) {
               >
                 {status}
               </Box>
+              {noResponseSec !== null && (
+                <Stack
+                  direction="row"
+                  spacing={1.25}
+                  alignItems="center"
+                  role="timer"
+                  aria-live="polite"
+                  sx={{
+                    px: 2,
+                    py: 0.75,
+                    borderRadius: 99,
+                    bgcolor: alpha(ASSISTANT_COLOR, 0.22),
+                    border: `1px solid ${alpha(ASSISTANT_COLOR, 0.55)}`,
+                    color: '#f5f3ff',
+                    boxShadow: `0 0 24px -6px ${alpha(ASSISTANT_COLOR, 0.65)}`,
+                  }}
+                >
+                  <AutoAwesomeIcon sx={{ fontSize: 16, color: '#c4b5fd' }} />
+                  <Typography variant="body2" fontWeight={600}>
+                    No response — Assistant taking turn in
+                  </Typography>
+                  <Box
+                    sx={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: '50%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      bgcolor: ASSISTANT_COLOR,
+                      color: '#fff',
+                      fontWeight: 800,
+                      fontSize: '0.95rem',
+                    }}
+                  >
+                    {noResponseSec}
+                  </Box>
+                </Stack>
+              )}
               <Steps
                 steps={[
                   // Until the server has the recording, the only step is the upload.
@@ -1139,18 +1327,19 @@ export function PortalPage({ roomName }: { roomName: string }) {
                   color={ASSISTANT_COLOR}
                   isAssistant
                   active={speaking}
-                  highlight={Boolean(room?.busy || sending)}
+                  highlight={Boolean(room?.busy || sending || noResponseSec !== null)}
                   badges={assistantBadges}
                 />
                 {room?.members.map((m) => {
                   const me = m.name === room.you.name;
                   const turn = room.speaker === m.name;
+                  const memberMuted = me ? (muted || !micAvailable) : Boolean(m.muted);
                   const badges: TileBadge[] = [
                     ...(me ? [{ label: 'You' }] : []),
                     ...(m.host ? [{ label: 'Host' }] : []),
                     ...(turn ? [{ label: me ? 'Your turn' : 'Their turn', tone: 'turn' as const }] : []),
-                    ...(me && muted ? [{ label: 'Muted', tone: 'muted' as const }] : []),
-                    ...((me ? !muted && !micLive : inStandup && !turn) ? [{ label: 'Mic off', tone: 'muted' as const }] : []),
+                    ...(memberMuted ? [{ label: 'Muted', tone: 'muted' as const }] : []),
+                    ...(!memberMuted && (me ? !micLive : inStandup && !turn) ? [{ label: 'Mic off', tone: 'muted' as const }] : []),
                   ];
                   return (
                     <Tile
@@ -1159,6 +1348,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
                       color={colorOf(m.name)}
                       active={me ? talking : m.talking}
                       highlight={turn}
+                      isMuted={memberMuted}
                       badges={badges}
                     />
                   );
@@ -1245,6 +1435,73 @@ export function PortalPage({ roomName }: { roomName: string }) {
                   )}
                   <div ref={captionsEndRef} />
                 </Box>
+
+                <Box
+                  component="form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void sendText();
+                  }}
+                  sx={{
+                    p: 1.25,
+                    borderTop: '1px solid rgba(148, 163, 184, 0.12)',
+                    bgcolor: 'rgba(15, 23, 42, 0.75)',
+                    display: 'flex',
+                    alignItems: 'flex-end',
+                    gap: 1,
+                  }}
+                >
+                  <TextField
+                    fullWidth
+                    size="small"
+                    multiline
+                    maxRows={3}
+                    value={typedReply}
+                    onChange={(e) => setTypedReply(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void sendText();
+                      }
+                    }}
+                    disabled={!canDraftText || sending}
+                    placeholder={
+                      canSendText
+                        ? 'Type your reply… (Enter to send)'
+                        : canDraftText
+                          ? 'Draft your reply… (send unlocks when assistant finishes)'
+                          : room?.phase === 'running'
+                            ? `Waiting for ${room.speaker}'s turn…`
+                            : room?.phase === 'done'
+                              ? 'Standup complete'
+                              : 'Start the standup to reply by voice or text'
+                    }
+                    inputProps={{ 'aria-label': 'Type your reply to the assistant', maxLength: 2000 }}
+                    sx={{
+                      '& .MuiOutlinedInput-root': {
+                        fontSize: '0.84rem',
+                        borderRadius: 2.5,
+                      },
+                    }}
+                  />
+                  <IconButton
+                    type="submit"
+                    aria-label="Send reply"
+                    disabled={!canSendText || !typedReply.trim()}
+                    sx={{
+                      width: 38,
+                      height: 38,
+                      flexShrink: 0,
+                      borderRadius: 2.5,
+                      bgcolor: canSendText && typedReply.trim() ? ASSISTANT_COLOR : 'rgba(148, 163, 184, 0.12)',
+                      color: '#fff',
+                      '&:hover': { bgcolor: '#6d28d9' },
+                      '&.Mui-disabled': { color: 'rgba(148, 163, 184, 0.4)', bgcolor: 'rgba(148, 163, 184, 0.08)' },
+                    }}
+                  >
+                    {sending ? <CircularProgress size={16} color="inherit" /> : <SendRoundedIcon sx={{ fontSize: 18 }} />}
+                  </IconButton>
+                </Box>
               </Paper>
             </Stack>
 
@@ -1296,12 +1553,18 @@ export function PortalPage({ roomName }: { roomName: string }) {
                 <Button
                   variant="outlined"
                   color="inherit"
-                  startIcon={muted || !micLive ? <MicOffIcon /> : <MicIcon />}
+                  startIcon={!micAvailable || muted || !micLive ? <MicOffIcon /> : <MicIcon />}
                   onClick={toggleMute}
-                  disabled={inStandup && !room?.you.your_turn}
+                  disabled={!micAvailable || (inStandup && !room?.you.your_turn)}
                   sx={{ borderRadius: 99 }}
                 >
-                  {inStandup && !room?.you.your_turn ? 'Mic off (not your turn)' : muted ? 'Unmute' : 'Mute'}
+                  {!micAvailable
+                    ? 'No mic (text mode)'
+                    : inStandup && !room?.you.your_turn
+                      ? 'Mic off (not your turn)'
+                      : muted
+                        ? 'Unmute'
+                        : 'Mute'}
                 </Button>
                 <Button
                   variant="contained"

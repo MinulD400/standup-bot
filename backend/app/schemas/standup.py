@@ -64,6 +64,7 @@ class SuggestedJiraUpdate(BaseModel):
 class ParticipantUpdate(BaseModel):
     jira_checks: list[str] = Field(default_factory=list)  # tickets still to be fixed in Jira
     participant: str
+    notes: list[str] = Field(default_factory=list)  # their own words, saved here and never sent to the AI model
     yesterday: list[YesterdayItem] = Field(default_factory=list)
     today: list[TodayItem] = Field(default_factory=list)
     blockers: list[BlockerItem] = Field(default_factory=list)

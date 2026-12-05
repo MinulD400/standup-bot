@@ -89,6 +89,7 @@ class Member:
     host: bool
     seen: float = field(default_factory=time.monotonic)
     talking_until: float = 0.0
+    muted: bool = False
     client_id: str = ""
     id: str = field(default_factory=lambda: secrets.token_hex(6))  # public; new on every join
     voice: asyncio.Queue | None = None  # other people's sound waiting to go to this browser
@@ -276,7 +277,7 @@ def _view(container: Container, room: Room, token: str) -> dict:
         "speaker": speaker,
         "captions": room.captions[-40:],
         "members": [
-            {"id": m.id, "name": m.name, "host": m.host, "talking": time.monotonic() < m.talking_until}
+            {"id": m.id, "name": m.name, "host": m.host, "talking": time.monotonic() < m.talking_until, "muted": m.muted}
             for m in room.members.values()
         ],
         "you": {"id": me.id, "name": me.name, "host": me.host, "your_turn": speaker == me.name},
@@ -419,6 +420,10 @@ async def live_room(websocket: WebSocket):
                     elif message.get("type") == "talking":
                         # Held briefly so that a short word is still seen.
                         member.talking_until = time.monotonic() + 1.5
+                    elif message.get("type") == "muted":
+                        member.muted = bool(message.get("muted"))
+                        if member.muted:
+                            member.talking_until = 0.0
 
         with room.lock:
             if token in room.members:
@@ -593,6 +598,77 @@ async def listen(request: Request, x_room_token: str = Header(), container: Cont
 
     result = await run_in_threadpool(run)
     with room.lock:  # the new state goes back with the answer, without waiting for the live connection
+        if x_room_token in room.members:
+            result = {**result, "room": _view(container, room, x_room_token)}
+    return result
+
+
+class TextAnswerIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+@router.post("/text")
+async def reply_text(
+    data: TextAnswerIn,
+    request: Request,
+    x_room_token: str = Header(),
+    container: Container = Depends(get_container),
+    room: Room = Depends(get_room),
+    db: Session = Depends(get_db),
+):
+    """Typed reply for the current speaker, when a microphone is unavailable or muted."""
+    text = data.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Please type a reply before sending.")
+    clip_id = request.headers.get("x-clip-id", "")[:80]
+
+    def answer(me: Member) -> dict:
+        session = container.sessions.get(room.meeting_id) if room.meeting_id else None
+        if room.phase != "running" or session is None or _speaker(container, room) != me.name:
+            raise HTTPException(status_code=409, detail="It is not your turn.")
+        with _showing_steps(room):
+            with room.lock:
+                room.captions.append({"who": me.name, "text": text})
+            try:
+                turn = svc.handle_utterance(container, db, svc.get_meeting(db, room.meeting_id), me.name, text)
+            except ConflictError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            if clip_id:
+                with room.lock:
+                    room.answered = [*room.answered[-50:], clip_id]
+            _say(container, room, turn)
+        log.info("[room %s] %s typed reply; next: %s", room.name, me.name, turn.current_speaker or "standup complete")
+        return {"heard": True}
+
+    def run() -> dict:
+        with room.lock:
+            room.member(x_room_token)
+            if clip_id and clip_id in room.answered:
+                return {"heard": True}
+            job = room.pending.get(clip_id) if clip_id else None
+            first = job is None
+            if first:
+                me = _claim(room, x_room_token)
+                job = Future()
+                if clip_id:
+                    room.pending[clip_id] = job
+        if not first:
+            return job.result(timeout=60)
+        try:
+            result = answer(me)
+        except BaseException as exc:
+            job.set_exception(exc)
+            raise
+        else:
+            job.set_result(result)
+            return result
+        finally:
+            with room.lock:
+                room.busy = False
+                room.pending.pop(clip_id, None)
+
+    result = await run_in_threadpool(run)
+    with room.lock:
         if x_room_token in room.members:
             result = {**result, "room": _view(container, room, x_room_token)}
     return result

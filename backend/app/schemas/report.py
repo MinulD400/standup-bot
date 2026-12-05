@@ -10,6 +10,7 @@ from app.schemas.standup import BlockerItem, SuggestedJiraUpdate
 class ParticipantSummary(BaseModel):
     participant: str
     status: str  # "reported" | "skipped" | "incomplete"
+    notes: list[str] = Field(default_factory=list)  # their own words; kept out of the AI summary
     reported: list[str] = Field(default_factory=list)
     verified: list[str] = Field(default_factory=list)
     needs_confirmation: list[str] = Field(default_factory=list)

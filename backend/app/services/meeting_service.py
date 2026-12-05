@@ -123,6 +123,7 @@ def handle_utterance(container: Container, db: Session, meeting: Meeting, speake
     if not isinstance(session.agent, (ConversationAgent, TeamAgent)):  # its words already come from the AI
         turn = _word(container, turn, heard=text)
     _complete_if_over(container, db, meeting, turn)
+    report_service.save_record(container, db, meeting)
     return turn
 
 
@@ -141,6 +142,7 @@ def skip_current(container: Container, db: Session, meeting: Meeting) -> AgentTu
         else:
             turn = agent.handle_utterance(None, "skip")
     _complete_if_over(container, db, meeting, turn)
+    report_service.save_record(container, db, meeting)
     return turn
 
 
