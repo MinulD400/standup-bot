@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CircularProgress, Alert, Avatar, Box, Button, Chip, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
+import { CircularProgress, Alert, Avatar, Backdrop, Box, Button, Chip, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
 import { keyframes } from '@mui/material/styles';
 import CallEndIcon from '@mui/icons-material/CallEnd';
 import CheckIcon from '@mui/icons-material/Check';
@@ -25,9 +25,9 @@ type RoomView = {
   you: { id: string; name: string; host: boolean; your_turn: boolean };
 };
 
-const SILENCE_MS = 900; // pause that ends your turn
+const SILENCE_MS = 3000; // pause that ends your turn; long enough to stop and think
 const LOUDNESS = 0.02; // microphone level that counts as speech
-const NO_ANSWER_MS = 10000; // silence on your turn after which the question is asked again
+const NO_ANSWER_MS = 20000; // silence on your turn after which the question is asked again
 const MAX_REPEATS = 2;
 
 // Ring that pulses around whoever is talking.
@@ -262,6 +262,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
   const announcedSpeaker = useRef('');
   const waitSaid = useRef(false);
   const [notices, setNotices] = useState(0); // short notices being spoken here
+  const [countdown, setCountdown] = useState<{ name: string; n: number } | null>(null); // shown as a turn begins
 
   useEffect(() => {
     let again = 0;
@@ -301,10 +302,25 @@ export function PortalPage({ roomName }: { roomName: string }) {
   quietMic.current = !micLive;
 
   // Spoken by the browser itself, so it starts at once and needs no server.
-  function announce(text: string) {
+  // The assistant's next line, and so the microphone, waits for this and anything already being waited for.
+  function hold(wait: Promise<unknown>) {
     setNotices((n) => n + 1);
-    announcement = browserSay(text, true).then(() => setNotices((n) => n - 1));
+    announcement = Promise.all([announcement, wait]).then(() => setNotices((n) => n - 1));
   }
+
+  function announce(text: string) {
+    hold(browserSay(text, true));
+  }
+
+  // 3, 2, 1, Start, then it goes away.
+  useEffect(() => {
+    if (!countdown) return;
+    const wait = window.setTimeout(
+      () => setCountdown(countdown.n > 0 ? { ...countdown, n: countdown.n - 1 } : null),
+      countdown.n > 0 ? 1000 : 700
+    );
+    return () => window.clearTimeout(wait);
+  }, [countdown]);
 
   // Say why there is a wait, but only when Jira really is slow, and in words that fit what it is doing.
   const slowStep = room?.busy ? room.steps?.find((s) => s.seconds === null && /^(Finding|Searching|Looking up)/.test(s.text)) : undefined;
@@ -392,6 +408,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
     setPlayed(0);
     startedSeq.current = 0;
     announcedSpeaker.current = '';
+    setCountdown(null);
   }
 
   const refresh = useCallback(async () => {
@@ -451,6 +468,8 @@ export function PortalPage({ roomName }: { roomName: string }) {
     if (next && next !== announcedSpeaker.current) {
       stopSpeaking(); // anything still being said belongs to the previous turn
       announce(next === room?.you.name ? `${next}, it is your turn.` : `Now it is ${next}'s turn.`);
+      setCountdown({ name: next, n: 3 });
+      hold(new Promise((resolve) => window.setTimeout(resolve, 3700))); // as long as the countdown shows
     }
     announcedSpeaker.current = next;
   }, [room?.speaker]);
@@ -635,6 +654,14 @@ export function PortalPage({ roomName }: { roomName: string }) {
     <Box sx={{ minHeight: '100vh', bgcolor: '#1f1f1f', color: '#fff', display: 'flex', flexDirection: 'column', p: 2, gap: 2 }}>
       <Typography variant="h6">DSA Standup Room{roomName && ` · ${roomName}`}</Typography>
       {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
+      {countdown && (
+        <Backdrop open sx={{ zIndex: 10, flexDirection: 'column', gap: 2, bgcolor: 'rgba(0, 0, 0, 0.85)', textAlign: 'center', p: 2 }}>
+          <Typography variant="h4" fontWeight={700} role="status">
+            {countdown.name === room?.you.name ? `${countdown.name}, your turn` : `${countdown.name}'s turn`}
+          </Typography>
+          <Typography sx={{ fontSize: 120, fontWeight: 700, lineHeight: 1 }}>{countdown.n || 'Start'}</Typography>
+        </Backdrop>
+      )}
 
       {!token ? (
         <Paper sx={{ m: 'auto', p: 3, width: '100%', maxWidth: 420 }}>
