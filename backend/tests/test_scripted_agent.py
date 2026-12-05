@@ -32,10 +32,28 @@ def test_asks_done_then_current_then_blockers_and_ends():
 def test_wrong_number_off_topic_and_hang_up():
     agent = make()
     say = lambda words: agent.handle_utterance(None, words)
-    assert "only help with project updates" in say("Did you see the match?").say
+    assert "did not catch that" in say("Did you see the match?").say
     say("999")
     assert "cannot find PROJ-999" in say("yes").say
     assert say("hang up the call").complete
+
+
+def test_unclear_answers_are_asked_again():
+    agent = make()
+    say = lambda words: agent.handle_utterance(None, words)
+    assert "did not catch that" in say(".").say
+    assert say("DEL124").say.startswith("Shall I check PROJ-124?")  # wrong prefix, right number
+    assert say("PAL-124").say.startswith("Shall I check PROJ-124?")
+    assert "yes or a no" in say("Hmm.").say
+    assert "For PROJ-124" in say("I assure you can check on that.").say
+
+
+def test_a_step_is_left_after_two_clarifications():
+    agent = make()
+    say = lambda words: agent.handle_utterance(None, words)
+    assert "did not catch that" in say("mumble").say
+    assert "or say skip" in say("mumble").say
+    assert "leave that one" in say("mumble").say
 
 
 def test_a_blocker_that_starts_with_no_is_not_lost():

@@ -21,6 +21,10 @@ S = ConversationState
 DONE, CURRENT, BLOCKERS = "done", "current", "blockers"
 _NOTHING = re.compile(r"^\W*((" r"no|nope|none|nothing|not really|not at all|all good|no blockers?|nothing (is )?blocking( me)?|there (is|are) no(ne| blockers?)|i('m| am) (good|fine)|thanks?( you)?|at the moment|for now|right now|today" r")\b\W*)+$", re.I)
 _SKIP = re.compile(r"\b(skip|none|nothing|no ticket|don'?t (have|know|remember))\b", re.I)
+# A "yes" said in other words, such as "you can check on that".
+_AGREES = re.compile(r"\b(yes|yeah|yep|yup|sure|correct|go ahead|check (on )?(it|that))\b", re.I)
+_DISAGREES = re.compile(r"\b(no|not|don'?t|wrong|isn'?t)\b", re.I)
+MAX_CLARIFICATIONS = 2  # then the step is left, so the call cannot go round for ever
 _QUESTIONS = {
     DONE: "what was the last ticket you finished in the previous sprint?",
     CURRENT: "which ticket are you working on now?",
@@ -38,7 +42,8 @@ class ScriptedAgent(ConversationAgent):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._stage = DONE
-        self._asked = 0  # times the person's answer to this step could not be used
+        self._asked = 0  # times this step's ticket was not found, or its blocker answer not usable
+        self._unclear = 0  # times we asked what they meant on this step
         self._checked: list[str] = []  # lines for the report
 
     def begin(self) -> AgentTurn:
@@ -67,24 +72,40 @@ class ScriptedAgent(ConversationAgent):
         pending, self._pending = self._pending, []
         named = self._named(text)
         if pending and not named:
-            if _YES.search(text):
-                return self._check(pending[0])
             if _NO.search(text):
                 return self._say("Okay, what is the correct ticket number?")
+            if _YES.search(text) or (_AGREES.search(text) and not _DISAGREES.search(text)):
+                return self._check(pending[0])
+            if not _SKIP.search(text):  # unclear: ask again about the same ticket
+                return self._clarify(f"Sorry, was that a yes or a no? Shall I check {pending[0]}?", pending)
         if named:  # confirmed before anything is looked up: numbers are often misheard
             self._pending = named[:1]
             return self._say(f"Shall I check {named[0]}? Is that the right ticket?")
-        if _SKIP.search(text) or self._asked >= 1:
+        if _SKIP.search(text):
             return self._move_on("Okay, we will leave that one.")
-        self._asked += 1
-        return self._say("I can only help with project updates. Which ticket is it? Just say the number.")
+        if self._unclear:
+            return self._clarify("I still did not get it. Please say only the ticket number, or say skip.")
+        return self._clarify("Sorry, I did not catch that. Which ticket is it? Just say the number.")
+
+    def _clarify(self, question: str, pending: list[str] | None = None) -> AgentTurn:
+        if self._unclear >= MAX_CLARIFICATIONS:
+            return self._move_on("Okay, we will leave that one.")
+        self._unclear += 1
+        self._pending = pending or []
+        return self._say(question)
 
     def _named(self, text: str) -> list[str]:
         keys = find_issue_keys(text, self._assigned)
-        if keys or not self._assigned:
+        if not self._assigned:
             return keys
-        number = re.search(r"\b\d{1,6}\b", text)  # "three twenty one" arrives as digits, often without "TAL"
-        return [f"{self._assigned[0].split('-')[0]}-{number.group()}"] if number else []
+        prefixes = [key.split("-")[0] for key in self._assigned]
+        team = max(prefixes, key=prefixes.count)
+        if keys:  # a project nobody here has tickets in is a misheard prefix: "PAL-252" is "TAL-252"
+            fixed = [k if k.split("-")[0] in prefixes else f"{team}-{k.split('-')[1]}" for k in keys]
+            return list(dict.fromkeys(fixed))
+        # "three twenty one" arrives as digits, often without "TAL", or stuck to a misheard prefix ("DEL252").
+        number = re.search(r"(?<!\d)\d{1,6}(?!\d)", text)
+        return [f"{team}-{number.group()}"] if number else []
 
     def _check(self, key: str) -> AgentTurn:
         self._confirmed.add(key)
@@ -127,7 +148,7 @@ class ScriptedAgent(ConversationAgent):
 
     def _move_on(self, remark: str) -> AgentTurn:
         self._stage = CURRENT if self._stage == DONE else BLOCKERS
-        self._asked = 0
+        self._asked = self._unclear = 0
         self.state = S.ASK_TODAY_PLAN if self._stage == CURRENT else S.ASK_BLOCKERS
         lead = _LEADS[self._stage][len(self._person.display_name) % 3]
         return self._say(f"{remark} {lead} {_QUESTIONS[self._stage]}")
@@ -147,7 +168,7 @@ class ScriptedAgent(ConversationAgent):
             if self._asked:
                 return self._finish("Okay, I have noted no blockers. Thank you, bye.")
             self._asked += 1
-            return self._say("I can only help with project updates. Is anything blocking your work?")
+            return self._say("Sorry, I did not get that. Is anything blocking your work?")
         self.updates[self._person.display_name].blockers = [BlockerItem(description=blocker)]
         return self._finish("Got it, I have noted that blocker. That is everything. Thank you, bye.")
 
