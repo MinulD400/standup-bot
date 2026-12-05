@@ -40,7 +40,7 @@ def test_stories_take_no_work_log_and_gaps_are_listed():
     started = {"key": "A-1", "summary": "s", "status": "In Progress", "status_category": "indeterminate"}
     assert JiraIssue(**started, issue_type="Sub-task").missing() == ["start date"]
     done = {**started, "status": "Done", "status_category": "done"}
-    assert JiraIssue(**done, issue_type="Sub-task").missing() == ["'agentic' label", "start date", "end date", "work log"]
+    assert JiraIssue(**done, issue_type="Sub-task").missing() == ["'agent' label", "start date", "end date", "work log"]
     assert "work log" not in JiraIssue(**done, issue_type="Story").missing()
     assert JiraIssue(**{**started, "status_category": "new"}).missing() == []
 

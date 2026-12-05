@@ -18,7 +18,7 @@ from app.integrations.http import kept_open
 START_FIELD = os.environ.get("JIRA_START_FIELD", "").strip() or "customfield_10015"
 ISSUE_FIELDS = ["summary", "status", "assignee", "priority", "description", "updated", "issuetype",
                 "labels", "duedate", "timespent", START_FIELD]
-REQUIRED_LABEL = os.environ.get("JIRA_REQUIRED_LABEL", "").strip() or "agentic"  # needed on finished work
+REQUIRED_LABEL = os.environ.get("JIRA_REQUIRED_LABEL", "").strip() or "agent"  # finished work needs a label containing this
 _NO_WORK_LOG = {"story", "epic"}  # time is logged on their tasks and sub-tasks instead
 _ISSUE_KEY = re.compile(r"^[A-Z][A-Z0-9_]+-\d+$")
 _ACCOUNT_ID = re.compile(r"^[A-Za-z0-9:_\-]+$")
@@ -61,6 +61,10 @@ class JiraIssue:
         """Some workflows file a review status under "To Do", though the work is already under way."""
         return self.status_category != "new" or "review" in self.status.lower()
 
+    @property
+    def has_required_label(self) -> bool:
+        return any(REQUIRED_LABEL.lower() in label.lower() for label in self.labels)
+
     def spoken_facts(self) -> str:
         """What is on the ticket now, in words to read aloud. Never left to the model."""
         label = ", ".join(self.labels)
@@ -69,7 +73,7 @@ class JiraIssue:
                   ("an end date", "end date", bool(self.due_date))]
         if self.takes_work_logs:
             fields.append((f"{round(self.time_spent / 3600, 1):g} hours logged", "work log", bool(self.time_spent)))
-        if self.status_category == "done" and self.labels and REQUIRED_LABEL.lower() not in label.lower().split(", "):
+        if self.status_category == "done" and self.labels and not self.has_required_label:
             fields.append(("", f"'{REQUIRED_LABEL}' label", False))
         have = [text for text, _, filled in fields if filled]
         lack = [name for _, name, filled in fields if not filled]
@@ -87,7 +91,7 @@ class JiraIssue:
             return []
         done = self.status_category == "done"
         gaps = []
-        if done and REQUIRED_LABEL.lower() not in (label.lower() for label in self.labels):
+        if done and not self.has_required_label:
             gaps.append(f"'{REQUIRED_LABEL}' label")
         if not self.start_date:
             gaps.append("start date")

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CircularProgress, Alert, Avatar, Box, Button, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
+import { CircularProgress, Alert, Avatar, Box, Button, Chip, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
 import { keyframes } from '@mui/material/styles';
 import CallEndIcon from '@mui/icons-material/CallEnd';
 import CheckIcon from '@mui/icons-material/Check';
@@ -165,7 +165,11 @@ async function say(ctx: AudioContext | null, token: string, parts: string[]): Pr
   await last.done;
 }
 
-function Tile({ name, active, note, picture }: { name: string; active: boolean; note: string; picture?: string }) {
+// One colour for each person, dark enough for white text.
+const ASSISTANT_COLOR = '#5b5fc7';
+const PERSON_COLORS = ['#0f766e', '#b45309', '#be185d', '#1d4ed8', '#15803d', '#7e22ce', '#b91c1c', '#0e7490', '#4d7c0f', '#a21caf'];
+
+function Tile({ name, active, note, picture, color }: { name: string; active: boolean; note: string; picture?: string; color?: string }) {
   return (
     <Paper
       sx={{
@@ -187,7 +191,7 @@ function Tile({ name, active, note, picture }: { name: string; active: boolean; 
           width: 96,
           height: 96,
           fontSize: 36,
-          bgcolor: picture ? '#fff' : '#5b5fc7',
+          bgcolor: picture ? '#fff' : color,
           animation: active ? `${glow} 1.1s ease-in-out infinite` : 'none',
           '@media (prefers-reduced-motion: reduce)': { animation: 'none', boxShadow: active ? '0 0 0 5px #7b83eb' : 'none' },
         }}
@@ -284,6 +288,11 @@ export function PortalPage({ roomName }: { roomName: string }) {
   }, []);
 
   const announcing = notices > 0;
+  // By place in the list of names, which is the same in every browser.
+  const colorOf = (name: string) => {
+    const place = people.findIndex((p) => p.display_name === name);
+    return place < 0 ? ASSISTANT_COLOR : PERSON_COLORS[place % PERSON_COLORS.length];
+  };
   // During the standup the assistant gives the floor: only the person whose turn it is has a live
   // microphone, and not while the assistant is working or talking. Before and after, everyone can talk.
   const inStandup = room?.phase === 'running';
@@ -558,6 +567,8 @@ export function PortalPage({ roomName }: { roomName: string }) {
   async function join() {
     setError(null);
     setJoining(true);
+    // Phones only let the browser's own voice speak later if it is first used straight from a tap.
+    window.speechSynthesis.speak(new SpeechSynthesisUtterance(''));
     try {
       stream.current = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
@@ -673,6 +684,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
                   <Tile
                     key={m.name}
                     name={m.name}
+                    color={colorOf(m.name)}
                     active={me ? talking : m.talking}
                     note={[
                       me && 'You',
@@ -688,9 +700,10 @@ export function PortalPage({ roomName }: { roomName: string }) {
             <Paper sx={{ flex: 1, p: 2, bgcolor: '#292929', color: '#fff', maxHeight: '60vh', overflowY: 'auto' }}>
               <Typography fontWeight={600} gutterBottom>Captions</Typography>
               {room?.captions.map((c, i) => (
-                <Typography key={i} variant="body2" sx={{ mb: 1 }}>
-                  <strong>{c.who}:</strong> {c.text}
-                </Typography>
+                <Box key={i} sx={{ mb: 1.5 }}>
+                  <Chip label={c.who} size="small" sx={{ bgcolor: colorOf(c.who), color: '#fff', fontWeight: 600, mb: 0.5 }} />
+                  <Typography variant="body2">{c.text}</Typography>
+                </Box>
               ))}
             </Paper>
           </Stack>

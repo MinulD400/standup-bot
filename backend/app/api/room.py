@@ -197,7 +197,11 @@ def _synthesize(container: Container, room: Room, text: str) -> bytes | None:
         # A refusal (key, terms, model) will not fix itself in seconds, so stop asking for a while.
         if status in (400, 401, 403, 404):
             room.voice_off_until = time.monotonic() + VOICE_PAUSE
-        log.warning("Natural voice failed (%s %s); the browser will speak.", type(exc).__name__, status)
+        try:  # the provider's short reason, such as "model_terms_required"
+            reason = str(exc.response.json()["error"]["code"])[:60]
+        except Exception:
+            reason = ""
+        log.warning("Natural voice failed (%s %s %s); the browser will speak.", type(exc).__name__, status, reason)
         return None
     log.info("[timing] voice %.1fs", time.monotonic() - started)
     return audio

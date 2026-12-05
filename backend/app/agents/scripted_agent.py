@@ -1,7 +1,7 @@
 """The check-in in a fixed order. The code decides what to ask; the model only shortens the blocker.
 
 1. The last ticket finished in the previous sprint: confirm the id, then check it is Done and complete.
-2. The ticket being worked on now: confirm the id, then check its status.
+2. The ticket being worked on now: confirm the id. It must be In Progress; if not, say why and ask once more.
 3. Any blockers. Then the call ends.
 """
 from __future__ import annotations
@@ -45,6 +45,7 @@ class ScriptedAgent(ConversationAgent):
         self._asked = 0  # times this step's ticket was not found, or its blocker answer not usable
         self._unclear = 0  # times we asked what they meant on this step
         self._checked: list[str] = []  # lines for the report
+        self._not_in_progress = 0  # tickets named as current work that were not In Progress
 
     def begin(self) -> AgentTurn:
         self._find_account()
@@ -135,15 +136,19 @@ class ScriptedAgent(ConversationAgent):
             item = TodayItem(issue_key=key, reported_plan="Working on it now.")
             update.today = [item]
             errors = []
-            if not issue.started:
+            if issue.status_category == "done":
+                errors.append(f"it is already {issue.status}, so it cannot be your current work")
+            elif issue.status.strip().lower() != "in progress":
                 errors.append(f"the status is {issue.status}, so please move it to In Progress")
-            elif issue.status_category == "done":
-                errors.append("it is already marked Done, so please check the status")
             verdict = f"For {key}, {errors[0]}." if errors else f"{key} is in {issue.status}, that is fine."
         self._checked.append(f"{key} ({issue.status}): {'; '.join(errors) or 'all good'}")
         self._verify(item, update)
         item.note = None
         self._emit_update()
+        if self._stage == CURRENT and errors and not self._not_in_progress:  # once, so it cannot go round
+            self._not_in_progress += 1
+            self._unclear = 0
+            return self._say(f"{verdict} Which ticket are you working on now?")
         return self._move_on(verdict)
 
     def _move_on(self, remark: str) -> AgentTurn:

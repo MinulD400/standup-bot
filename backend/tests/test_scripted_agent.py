@@ -1,4 +1,5 @@
 from app.agents.scripted_agent import _NOTHING, ScriptedAgent
+from app.integrations.jira_client import JiraIssue
 from app.schemas.standup import ParticipantRef
 from tests.conftest import FakeJira
 
@@ -19,7 +20,7 @@ def test_asks_done_then_current_then_blockers_and_ends():
     say = lambda words: agent.handle_utterance(None, words)
     assert say("I finished PROJ-124").say == "Shall I check PROJ-124? Is that the right ticket?"
     after = say("yes").say
-    assert "not Done" in after and "'agentic' label" in after and after.endswith("which ticket are you working on now?")
+    assert "not Done" in after and "'agent' label" in after and after.endswith("which ticket are you working on now?")
     assert say("124").say.startswith("Shall I check PROJ-124?")
     assert say("yes").say.endswith("is anything blocking you?")
     end = say("I need access to the server")
@@ -27,6 +28,24 @@ def test_asks_done_then_current_then_blockers_and_ends():
     update = agent.updates["Sam"]
     assert update.blockers[0].description == "Waiting for access."
     assert len(update.jira_checks) == 2 and update.jira_checks[1].endswith("all good")
+
+
+def test_current_work_must_be_in_progress():
+    agent = make()
+    say = lambda words: agent.handle_utterance(None, words)
+    say("skip")
+    say("99")
+    again = say("yes").say
+    assert "cannot be your current work" in again and again.endswith("Which ticket are you working on now?")
+    say("130")
+    after = say("yes").say  # asked once more only
+    assert "move it to In Progress" in after and after.endswith("is anything blocking you?")
+
+
+def test_any_label_containing_agent_counts():
+    done = dict(key="A-1", summary="s", status="Done", status_category="done")
+    assert "'agent' label" not in JiraIssue(**done, labels=("agent-planned",)).missing()
+    assert "'agent' label" in JiraIssue(**done, labels=("model-claude-sonnet-5-5",)).missing()
 
 
 def test_wrong_number_off_topic_and_hang_up():
