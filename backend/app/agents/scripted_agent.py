@@ -1,7 +1,7 @@
 """The check-in in a fixed order. The code decides what to ask; the model only shortens the blocker.
 
 1. The last ticket finished in the previous sprint: confirm the id, then check it is Done and complete.
-2. The ticket being worked on now: confirm the id. It must be In Progress; if not, say why and ask once more.
+2. The ticket being worked on now: confirm the id. It must be in Dev In Progress; if not, say why and ask once more.
 3. Any blockers. Then the call ends.
 """
 from __future__ import annotations
@@ -138,8 +138,8 @@ class ScriptedAgent(ConversationAgent):
             errors = []
             if issue.status_category == "done":
                 errors.append(f"it is already {issue.status}, so it cannot be your current work")
-            elif issue.status.strip().lower() != "in progress":
-                errors.append(f"the status is {issue.status}, so please move it to In Progress")
+            elif "inprogress" not in re.sub(r"[^a-z]", "", issue.status.lower()):  # also "Dev Inprogress"
+                errors.append(f"the status is {issue.status}, so please move it to Dev In Progress")
             verdict = f"For {key}, {errors[0]}." if errors else f"{key} is in {issue.status}, that is fine."
         self._checked.append(f"{key} ({issue.status}): {'; '.join(errors) or 'all good'}")
         self._verify(item, update)

@@ -36,25 +36,16 @@ const glow = keyframes`
   50% { box-shadow: 0 0 0 7px #7b83eb, 0 0 40px 18px rgba(123, 131, 235, 0.85); }
 `;
 
-// Browsers ship several voices; the "natural" or online ones sound far less robotic than the default.
-function bestVoice(): SpeechSynthesisVoice | null {
-  const english = window.speechSynthesis.getVoices().filter((v) => v.lang.startsWith('en'));
-  return (
-    english.find((v) => /natural/i.test(v.name)) ??
-    english.find((v) => /google (us|uk) english/i.test(v.name)) ??
-    english.find((v) => !v.localService) ??
-    null
-  );
+// One voice for everything the browser says: an installed one starts at once and keeps clear gaps between words.
+function installedVoice(): SpeechSynthesisVoice | null {
+  return window.speechSynthesis.getVoices().find((v) => v.localService && v.lang.startsWith('en')) ?? null;
 }
 
 function browserSay(text: string, notice = false): Promise<void> {
   return new Promise((resolve) => {
     const voice = new SpeechSynthesisUtterance(text);
     voice.lang = 'en-US';
-    // An installed voice starts at once; the nicer online ones take a moment, which a short notice cannot spare.
-    voice.voice = notice
-      ? (window.speechSynthesis.getVoices().find((v) => v.localService && v.lang.startsWith('en')) ?? null)
-      : bestVoice();
+    voice.voice = installedVoice();
     // Some browsers never fire "end", so give up after a generous estimate.
     const fallback = setTimeout(resolve, text.split(/\s+/).length * 600 + 5000);
     voice.onend = voice.onerror = () => {

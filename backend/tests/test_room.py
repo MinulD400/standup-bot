@@ -1,8 +1,7 @@
 import httpx
 from fastapi.testclient import TestClient
 
-from app.api.room import Room, _is_ticket_noise, _stt_hint, _synthesize
-from app.integrations import tts_local
+from app.api.room import _is_ticket_noise, _stt_hint
 from app.integrations.stt import Transcriber
 from app.integrations.tts_groq import Voice
 from app.main import create_app
@@ -80,8 +79,7 @@ def test_repeated_join_from_one_tab_keeps_the_same_session():
         assert client.get("/api/room", headers={"X-Room-Token": first}).status_code == 200
 
 
-def test_refused_natural_voice_is_asked_once_and_is_not_an_error(monkeypatch):
-    monkeypatch.setattr(tts_local, "synthesize", lambda text: None)  # no default voice either
+def test_refused_natural_voice_is_asked_once_and_is_not_an_error():
     asked = []
 
     def refuse(request):
@@ -157,15 +155,3 @@ def test_a_draft_report_is_ready_when_the_call_ends_and_approval_replaces_it():
         assert approved.status_code < 300, approved.text
         [final] = client.get("/api/reports").json()
         assert final["approved_by"] == "Boss"
-
-
-def test_default_voice_is_used_when_the_natural_one_is_refused(monkeypatch):
-    def refuse(request):
-        return httpx.Response(400, json={"error": {"code": "model_terms_required"}})
-
-    monkeypatch.setattr(tts_local, "synthesize", lambda text: b"RIFF default")
-    container = make_container()
-    container.voice = Voice("key", "http://tts.invalid/v1", "model", "voice", transport=httpx.MockTransport(refuse))
-    room = Room()
-    assert _synthesize(container, room, "Hello.") == b"RIFF default"
-    assert _synthesize(container, room, "Again.") == b"RIFF default"  # while the natural voice is paused

@@ -39,7 +39,16 @@ def test_current_work_must_be_in_progress():
     assert "cannot be your current work" in again and again.endswith("Which ticket are you working on now?")
     say("130")
     after = say("yes").say  # asked once more only
-    assert "move it to In Progress" in after and after.endswith("is anything blocking you?")
+    assert "move it to Dev In Progress" in after and after.endswith("is anything blocking you?")
+
+
+def test_dev_inprogress_counts_as_in_progress():
+    agent = make()
+    agent._jira.issues["PROJ-7"] = JiraIssue("PROJ-7", "s", "Dev Inprogress", "indeterminate")
+    say = lambda words: agent.handle_utterance(None, words)
+    say("skip")
+    say("7")
+    assert "that is fine" in say("yes").say
 
 
 def test_any_label_containing_agent_counts():
