@@ -31,7 +31,7 @@ import SkipNextIcon from '@mui/icons-material/SkipNext';
 import SubtitlesOutlinedIcon from '@mui/icons-material/SubtitlesOutlined';
 import { fetchRetry, type RetryOptions } from '../services/retry';
 import { useVoice } from '../services/voice';
-import { TallieRobot } from '../components/TallieRobot';
+import { LayerMascot, type MascotMood } from '../components/LayerMascot';
 import { theme } from '../theme';
 
 type Person = { id: number; display_name: string };
@@ -54,6 +54,8 @@ const LOUDNESS = 0.02; // microphone level that counts as speech
 const NO_ANSWER_MS = 7000; // silence on your turn after which the question is asked again
 const NO_ANSWER_COUNTDOWN_S = 7; // visible 7..1 countdown before the assistant steps back in
 const MAX_REPEATS = 2;
+const GREETING_MS = 3500; // how long the assistant waves
+const SLOW_STEP = /^(Finding|Searching|Looking up)/; // steps that mean Jira is being searched
 
 // Ring that pulses around whoever is talking.
 const glow = keyframes`
@@ -282,7 +284,7 @@ function Tile({
   isAssistant = false,
   highlight = false,
   isMuted = false,
-  thinking = false,
+  mood = 'idle',
 }: {
   name: string;
   active: boolean;
@@ -292,7 +294,7 @@ function Tile({
   isAssistant?: boolean;
   highlight?: boolean;
   isMuted?: boolean;
-  thinking?: boolean;
+  mood?: MascotMood;
 }) {
   const mutedGray = !isAssistant && isMuted;
   const effectiveActive = mutedGray ? false : active;
@@ -380,7 +382,7 @@ function Tile({
         )
       )}
       {isAssistant ? (
-        <TallieRobot speaking={effectiveActive} thinking={thinking} size={172} />
+        <LayerMascot mood={mood} talking={effectiveActive} size={200} />
       ) : (
         <Box sx={{ position: 'relative' }}>
           <Box
@@ -562,6 +564,8 @@ export function PortalPage({ roomName }: { roomName: string }) {
   const [notices, setNotices] = useState(0); // short notices being spoken here
   const [countdown, setCountdown] = useState<{ name: string; n: number } | null>(null); // shown as a turn begins
   const [noResponseSec, setNoResponseSec] = useState<number | null>(null); // 7..1 before assistant steps back in
+  const [greeting, setGreeting] = useState(false); // the assistant is waving hello
+  const greetNext = useRef(false); // wave when the next line starts
 
   useEffect(() => {
     let again = 0;
@@ -630,7 +634,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
   }, [countdown]);
 
   // Say why there is a wait, but only when Jira really is slow, and in words that fit what it is doing.
-  const slowStep = room?.busy ? room.steps?.find((s) => s.seconds === null && /^(Finding|Searching|Looking up)/.test(s.text)) : undefined;
+  const slowStep = room?.busy ? room.steps?.find((s) => s.seconds === null && SLOW_STEP.test(s.text)) : undefined;
   const searching = Boolean(slowStep);
   useEffect(() => {
     if (!room?.busy) waitSaid.current = false;
@@ -722,6 +726,8 @@ export function PortalPage({ roomName }: { roomName: string }) {
     setTypedReply('');
     setMicAvailable(true);
     setMicNotice(null);
+    setGreeting(false);
+    greetNext.current = false;
   }
 
   const refresh = useCallback(async () => {
@@ -792,7 +798,12 @@ export function PortalPage({ roomName }: { roomName: string }) {
     const prev = knownMembers.current;
     if (prev !== null) {
       const hasNewJoiner = room.members.some((m) => !prev.has(m.name));
-      if (hasNewJoiner) playJoinChime(audio.current);
+      if (hasNewJoiner) {
+        playJoinChime(audio.current);
+        setGreeting(true);
+      }
+    } else {
+      setGreeting(true); // you have just come in
     }
     knownMembers.current = current;
   }, [memberKey]);
@@ -805,10 +816,24 @@ export function PortalPage({ roomName }: { roomName: string }) {
       stopSpeaking(); // anything still being said belongs to the previous turn
       announce(next === room?.you.name ? `${next}, it is your turn.` : `Now it is ${next}'s turn.`);
       setCountdown({ name: next, n: 3 });
+      greetNext.current = true;
       hold(new Promise((resolve) => window.setTimeout(resolve, 3700))); // as long as the countdown shows
     }
     announcedSpeaker.current = next;
   }, [room?.speaker]);
+
+  // Wave as the assistant starts talking to the next person.
+  useEffect(() => {
+    if (!speaking || announcing || !greetNext.current) return;
+    greetNext.current = false;
+    setGreeting(true);
+  }, [speaking, announcing]);
+
+  useEffect(() => {
+    if (!greeting) return;
+    const wait = window.setTimeout(() => setGreeting(false), GREETING_MS);
+    return () => window.clearTimeout(wait);
+  }, [greeting]);
 
   // Play each new line from the assistant once.
   useEffect(() => {
@@ -1054,13 +1079,31 @@ export function PortalPage({ roomName }: { roomName: string }) {
         ? 'ai'
         : 'default';
 
+  const working = Boolean(room?.busy || sending);
+  let mood: MascotMood = 'idle';
+  if (room?.phase === 'done') mood = 'celebrating';
+  else if (working) mood = room?.steps?.some((s) => s.seconds === null && SLOW_STEP.test(s.text)) ? 'searching' : 'thinking';
+  else if (greeting) mood = 'greeting';
+  else if (speaking) mood = room?.line.trim().endsWith('?') ? 'asking' : 'speaking';
+  else if (noResponseSec !== null) mood = 'asking';
+  else if (room?.phase === 'running') mood = 'listening';
+  else if (room && !host) mood = 'sleeping';
+
+  const moodLabels: Record<MascotMood, string> = {
+    idle: 'Ready',
+    greeting: 'Saying hello',
+    speaking: 'Speaking',
+    asking: 'Asking',
+    listening: 'Listening',
+    thinking: 'Thinking…',
+    searching: 'Searching Jira…',
+    celebrating: 'All done',
+    sleeping: 'Waiting for host',
+  };
   const assistantBadges: TileBadge[] = [
-    ...(speaking ? [{ label: 'Speaking', tone: 'ai' as const }] : []),
-    ...(!speaking && (room?.busy || sending) ? [{ label: 'Thinking…', tone: 'ai' as const }] : []),
-    ...(!speaking && !room?.busy && !sending && noResponseSec !== null
-      ? [{ label: `Stepping in: ${noResponseSec}s`, tone: 'ai' as const }]
-      : []),
-    ...(!speaking && !room?.busy && !sending && noResponseSec === null ? [{ label: 'Ready', tone: 'muted' as const }] : []),
+    !speaking && !working && noResponseSec !== null
+      ? { label: `Stepping in: ${noResponseSec}s`, tone: 'ai' }
+      : { label: moodLabels[mood], tone: mood === 'idle' || mood === 'sleeping' ? 'muted' : 'ai' },
   ];
 
   return (
@@ -1467,7 +1510,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
                   color={ASSISTANT_COLOR}
                   isAssistant
                   active={speaking}
-                  thinking={Boolean(!speaking && (room?.busy || sending))}
+                  mood={mood}
                   highlight={Boolean(room?.busy || sending || noResponseSec !== null)}
                   badges={assistantBadges}
                 />
