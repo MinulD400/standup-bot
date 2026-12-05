@@ -31,6 +31,7 @@ import SkipNextIcon from '@mui/icons-material/SkipNext';
 import SubtitlesOutlinedIcon from '@mui/icons-material/SubtitlesOutlined';
 import { fetchRetry, type RetryOptions } from '../services/retry';
 import { useVoice } from '../services/voice';
+import { TallieRobot } from '../components/TallieRobot';
 import { theme } from '../theme';
 
 type Person = { id: number; display_name: string };
@@ -259,6 +260,7 @@ function Tile({
   isAssistant = false,
   highlight = false,
   isMuted = false,
+  thinking = false,
 }: {
   name: string;
   active: boolean;
@@ -268,6 +270,7 @@ function Tile({
   isAssistant?: boolean;
   highlight?: boolean;
   isMuted?: boolean;
+  thinking?: boolean;
 }) {
   const mutedGray = !isAssistant && isMuted;
   const effectiveActive = mutedGray ? false : active;
@@ -353,64 +356,66 @@ function Tile({
           </Box>
         )
       )}
-      <Box sx={{ position: 'relative' }}>
-        <Box
-          sx={{
-            p: 0.6,
-            borderRadius: '50%',
-            background: mutedGray
-              ? 'linear-gradient(135deg, #64748b 0%, #334155 100%)'
-              : isAssistant
-                ? `linear-gradient(135deg, #8b5cf6 0%, #38bdf8 100%)`
-                : `linear-gradient(135deg, ${color} 0%, ${alpha(color, 0.35)} 100%)`,
-            '--ring': color,
-            '--ring-soft': alpha(color, 0.55),
-            animation: effectiveActive ? `${glow} 1.15s ease-in-out infinite` : 'none',
-            '@media (prefers-reduced-motion: reduce)': {
-              animation: 'none',
-              boxShadow: effectiveActive ? `0 0 0 4px ${color}` : 'none',
-            },
-          }}
-        >
-          <Avatar
-            src={picture}
-            alt={name}
-            sx={{
-              width: 88,
-              height: 88,
-              fontSize: 30,
-              fontWeight: 700,
-              letterSpacing: '0.02em',
-              color: mutedGray ? '#cbd5e1' : '#fff',
-              bgcolor: mutedGray ? '#374151' : picture ? '#0f172a' : color,
-              border: '2px solid #0b1020',
-            }}
-          >
-            {initials(name)}
-          </Avatar>
-        </Box>
-        {mutedGray && (
+      {isAssistant ? (
+        <TallieRobot speaking={effectiveActive} thinking={thinking} size={116} />
+      ) : (
+        <Box sx={{ position: 'relative' }}>
           <Box
-            aria-hidden="true"
             sx={{
-              position: 'absolute',
-              right: 2,
-              bottom: 2,
-              width: 28,
-              height: 28,
+              p: 0.6,
               borderRadius: '50%',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              bgcolor: '#374151',
-              border: '2px solid #1c1f24',
-              color: '#f87171',
+              background: mutedGray
+                ? 'linear-gradient(135deg, #64748b 0%, #334155 100%)'
+                : `linear-gradient(135deg, ${color} 0%, ${alpha(color, 0.35)} 100%)`,
+              '--ring': color,
+              '--ring-soft': alpha(color, 0.55),
+              animation: effectiveActive ? `${glow} 1.15s ease-in-out infinite` : 'none',
+              '@media (prefers-reduced-motion: reduce)': {
+                animation: 'none',
+                boxShadow: effectiveActive ? `0 0 0 4px ${color}` : 'none',
+              },
             }}
           >
-            <MicOffIcon sx={{ fontSize: 15 }} />
+            <Avatar
+              src={picture}
+              alt={name}
+              sx={{
+                width: 88,
+                height: 88,
+                fontSize: 30,
+                fontWeight: 700,
+                letterSpacing: '0.02em',
+                color: mutedGray ? '#cbd5e1' : '#fff',
+                bgcolor: mutedGray ? '#374151' : picture ? '#0f172a' : color,
+                border: '2px solid #0b1020',
+              }}
+            >
+              {initials(name)}
+            </Avatar>
           </Box>
-        )}
-      </Box>
+          {mutedGray && (
+            <Box
+              aria-hidden="true"
+              sx={{
+                position: 'absolute',
+                right: 2,
+                bottom: 2,
+                width: 28,
+                height: 28,
+                borderRadius: '50%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                bgcolor: '#374151',
+                border: '2px solid #1c1f24',
+                color: '#f87171',
+              }}
+            >
+              <MicOffIcon sx={{ fontSize: 15 }} />
+            </Box>
+          )}
+        </Box>
+      )}
       <Typography variant="subtitle1" fontWeight={700} sx={{ color: mutedGray ? '#94a3b8' : '#f8fafc', textAlign: 'center' }}>
         {name}
       </Typography>
@@ -1417,10 +1422,10 @@ export function PortalPage({ roomName }: { roomName: string }) {
               >
                 <Tile
                   name="Assistant"
-                  picture="/logo.webp"
                   color={ASSISTANT_COLOR}
                   isAssistant
                   active={speaking}
+                  thinking={Boolean(!speaking && (room?.busy || sending))}
                   highlight={Boolean(room?.busy || sending || noResponseSec !== null)}
                   badges={assistantBadges}
                 />
