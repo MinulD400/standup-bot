@@ -97,7 +97,7 @@ function esc(value: string): string {
 }
 
 function buildReportPrintHtml(r: ApprovedReport): string {
-  const logoUrl = `${window.location.origin}/logo.webp`;
+  const logoUrl = `${window.location.origin}/mascot/idle.png`;
 
   const participantsHtml = r.summary_document
     ? `
