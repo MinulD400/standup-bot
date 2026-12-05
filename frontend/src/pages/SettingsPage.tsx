@@ -24,7 +24,6 @@ import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
 import PersonAddOutlinedIcon from '@mui/icons-material/PersonAddOutlined';
 import CloudDoneOutlinedIcon from '@mui/icons-material/CloudDoneOutlined';
-import HeadsetMicOutlinedIcon from '@mui/icons-material/HeadsetMicOutlined';
 import RecordVoiceOverOutlinedIcon from '@mui/icons-material/RecordVoiceOverOutlined';
 import PsychologyOutlinedIcon from '@mui/icons-material/PsychologyOutlined';
 import ShieldOutlinedIcon from '@mui/icons-material/ShieldOutlined';
@@ -184,13 +183,6 @@ export function SettingsPage({ health }: Props) {
                   badgeTone={health?.jira_configured ? 'success' : 'neutral'}
                 />
                 <IntegrationRow
-                  icon={<HeadsetMicOutlinedIcon fontSize="small" />}
-                  title="Teams Voice Adapter"
-                  description=".NET Cloud Communications bot bridge"
-                  badgeLabel={health?.teams_adapter_configured ? 'Configured' : 'Offline'}
-                  badgeTone={health?.teams_adapter_configured ? 'info' : 'neutral'}
-                />
-                <IntegrationRow
                   icon={<PsychologyOutlinedIcon fontSize="small" />}
                   title="AI Extraction Engine"
                   description="Utterance parsing & ticket matching"
@@ -222,12 +214,6 @@ export function SettingsPage({ health }: Props) {
               >
                 See your Groq plan and limits
               </Button>
-
-              <Alert severity="warning" sx={{ mt: 2.5 }}>
-                <strong>Teams Privacy Constraint:</strong> Microsoft Cloud Communications API terms restrict persisting
-                meeting media or speech-derived data. Keep <code>DSA_PERSIST_REPORTS=false</code> until your Microsoft
-                365 administrator approves retention.
-              </Alert>
             </CardContent>
           </Card>
         </Grid>

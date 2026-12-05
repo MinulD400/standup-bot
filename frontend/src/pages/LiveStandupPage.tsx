@@ -17,7 +17,6 @@ import {
 } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import PlayArrowRoundedIcon from '@mui/icons-material/PlayArrowRounded';
-import CallOutlinedIcon from '@mui/icons-material/CallOutlined';
 import CheckCircleOutlineRoundedIcon from '@mui/icons-material/CheckCircleOutlineRounded';
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import SkipNextRoundedIcon from '@mui/icons-material/SkipNextRounded';
@@ -67,7 +66,6 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
 
   // New meeting form
   const [title, setTitle] = useState('Daily Standup');
-  const [joinUrl, setJoinUrl] = useState('');
   const [selectedPids, setSelectedPids] = useState<number[]>([]);
 
   // Simulation & approval forms
@@ -144,25 +142,12 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
     try {
       const created = await api.createMeeting({
         title: title.trim() || 'Daily Standup',
-        join_url: joinUrl.trim() || null,
         participant_ids: selectedPids,
       });
       setMeetings((prev) => [created, ...prev]);
       setSelectedId(created.id);
       setLastPrompt(null);
       setNotice('Standup session created.');
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-
-  const handleJoin = async () => {
-    if (!selectedId) return;
-    setError(null);
-    try {
-      const updated = await api.joinMeeting(selectedId);
-      setMeeting(updated);
-      setNotice('Requested Teams voice adapter to join the meeting.');
     } catch (e) {
       setError((e as Error).message);
     }
@@ -312,14 +297,6 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
                     fullWidth
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                  />
-                  <TextField
-                    label="Teams Join URL (optional)"
-                    size="small"
-                    fullWidth
-                    placeholder="https://teams.microsoft.com/l/meetup-join/..."
-                    value={joinUrl}
-                    onChange={(e) => setJoinUrl(e.target.value)}
                   />
 
                   <Box>
@@ -481,15 +458,6 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
                     </Box>
 
                     <Stack direction="row" spacing={1.25} flexShrink={0}>
-                      <Button
-                        variant="outlined"
-                        startIcon={<CallOutlinedIcon />}
-                        disabled={!meeting.join_url}
-                        {...busy('join')}
-                        onClick={() => void run('join', handleJoin)}
-                      >
-                        Join Teams
-                      </Button>
                       <Button
                         variant="contained"
                         startIcon={<PlayArrowRoundedIcon />}

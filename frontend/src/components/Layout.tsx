@@ -279,12 +279,6 @@ export function Layout({ page, onNavigate, health, children }: Props) {
               tone="success"
             />
             <SidebarStatusRow
-              label="Teams Voice"
-              value={health?.teams_adapter_configured ? 'Ready' : 'Offline'}
-              active={Boolean(health?.teams_adapter_configured)}
-              tone="info"
-            />
-            <SidebarStatusRow
               label="AI Engine"
               value={health?.ai ?? 'Connecting...'}
               active={Boolean(health?.ai)}
@@ -377,10 +371,6 @@ export function Layout({ page, onNavigate, health, children }: Props) {
                 <StatusPill
                   label={health?.jira_configured ? 'Jira Connected' : 'Jira Offline'}
                   tone={health?.jira_configured ? 'success' : 'neutral'}
-                />
-                <StatusPill
-                  label={health?.teams_adapter_configured ? 'Teams Ready' : 'Teams Offline'}
-                  tone={health?.teams_adapter_configured ? 'info' : 'neutral'}
                 />
               </Box>
               <StatusPill label={`AI: ${health?.ai ?? '...'}`} tone="primary" />
