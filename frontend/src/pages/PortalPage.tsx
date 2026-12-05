@@ -1,14 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CircularProgress, Alert, Avatar, Backdrop, Box, Button, Chip, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material';
-import { keyframes } from '@mui/material/styles';
+import {
+  Alert,
+  Avatar,
+  Backdrop,
+  Box,
+  Button,
+  Chip,
+  CircularProgress,
+  CssBaseline,
+  MenuItem,
+  Paper,
+  Stack,
+  TextField,
+  ThemeProvider,
+  Typography,
+} from '@mui/material';
+import { alpha, keyframes } from '@mui/material/styles';
+import AutoAwesomeIcon from '@mui/icons-material/AutoAwesome';
 import CallEndIcon from '@mui/icons-material/CallEnd';
 import CheckIcon from '@mui/icons-material/Check';
+import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import MicIcon from '@mui/icons-material/Mic';
 import MicOffIcon from '@mui/icons-material/MicOff';
 import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import SkipNextIcon from '@mui/icons-material/SkipNext';
+import SubtitlesOutlinedIcon from '@mui/icons-material/SubtitlesOutlined';
 import { fetchRetry, type RetryOptions } from '../services/retry';
 import { useVoice } from '../services/voice';
+import { theme } from '../theme';
 
 type Person = { id: number; display_name: string };
 
@@ -32,8 +51,13 @@ const MAX_REPEATS = 2;
 
 // Ring that pulses around whoever is talking.
 const glow = keyframes`
-  0%, 100% { box-shadow: 0 0 0 4px #7b83eb, 0 0 18px 6px rgba(123, 131, 235, 0.6); }
-  50% { box-shadow: 0 0 0 7px #7b83eb, 0 0 40px 18px rgba(123, 131, 235, 0.85); }
+  0%, 100% { box-shadow: 0 0 0 3px var(--ring, #7c3aed), 0 0 22px 4px var(--ring-soft, rgba(124, 58, 237, 0.45)); }
+  50% { box-shadow: 0 0 0 6px var(--ring, #7c3aed), 0 0 42px 14px var(--ring-soft, rgba(124, 58, 237, 0.72)); }
+`;
+
+const voiceBar = keyframes`
+  0%, 100% { transform: scaleY(0.35); opacity: 0.6; }
+  50% { transform: scaleY(1); opacity: 1; }
 `;
 
 // One voice for everything the browser says: an installed one starts at once and keeps clear gaps between words.
@@ -157,38 +181,175 @@ async function say(ctx: AudioContext | null, token: string, parts: string[]): Pr
 }
 
 // One colour for each person, dark enough for white text.
-const ASSISTANT_COLOR = '#5b5fc7';
-const PERSON_COLORS = ['#0f766e', '#b45309', '#be185d', '#1d4ed8', '#15803d', '#7e22ce', '#b91c1c', '#0e7490', '#4d7c0f', '#a21caf'];
+const ASSISTANT_COLOR = '#7c3aed';
+const PERSON_COLORS = ['#0f766e', '#b45309', '#be185d', '#1d4ed8', '#15803d', '#0284c7', '#b91c1c', '#0e7490', '#4d7c0f', '#a21caf'];
 
-function Tile({ name, active, note, picture, color }: { name: string; active: boolean; note: string; picture?: string; color?: string }) {
+function initials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  return name.slice(0, 2).toUpperCase();
+}
+
+function hashIndex(name: string, length: number): number {
+  let h = 0;
+  for (let i = 0; i < name.length; i += 1) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return h % length;
+}
+
+function VoiceWave({ color }: { color: string }) {
+  return (
+    <Stack direction="row" spacing={0.4} alignItems="center" sx={{ height: 14 }} aria-hidden="true">
+      {[0, 0.14, 0.28, 0.1].map((delay, i) => (
+        <Box
+          key={i}
+          sx={{
+            width: 3,
+            height: 12,
+            borderRadius: 99,
+            bgcolor: color,
+            transformOrigin: 'center',
+            animation: `${voiceBar} 0.75s ease-in-out ${delay}s infinite`,
+            '@media (prefers-reduced-motion: reduce)': { animation: 'none' },
+          }}
+        />
+      ))}
+    </Stack>
+  );
+}
+
+type TileBadge = { label: string; tone?: 'default' | 'turn' | 'muted' | 'ai' };
+
+function Tile({
+  name,
+  active,
+  badges = [],
+  picture,
+  color = ASSISTANT_COLOR,
+  isAssistant = false,
+  highlight = false,
+}: {
+  name: string;
+  active: boolean;
+  badges?: TileBadge[];
+  picture?: string;
+  color?: string;
+  isAssistant?: boolean;
+  highlight?: boolean;
+}) {
   return (
     <Paper
+      elevation={0}
       sx={{
-        flex: 1,
-        minHeight: 220,
+        position: 'relative',
+        overflow: 'hidden',
+        minHeight: 230,
+        p: 2.5,
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
         gap: 1.5,
-        bgcolor: '#292929',
-        color: '#fff',
+        borderRadius: 4,
+        bgcolor: isAssistant ? '#141229' : '#111827',
+        border: '1px solid',
+        borderColor: active
+          ? alpha(color, 0.85)
+          : highlight
+            ? alpha(color, 0.5)
+            : isAssistant
+              ? alpha(ASSISTANT_COLOR, 0.35)
+              : 'rgba(148, 163, 184, 0.14)',
+        backgroundImage: isAssistant
+          ? `radial-gradient(circle at 50% 0%, ${alpha(ASSISTANT_COLOR, active ? 0.36 : 0.22)} 0%, transparent 72%)`
+          : `radial-gradient(circle at 50% 0%, ${alpha(color, active ? 0.26 : 0.12)} 0%, transparent 70%)`,
+        boxShadow: active
+          ? `0 0 0 1px ${alpha(color, 0.45)}, 0 14px 36px -12px ${alpha(color, 0.45)}`
+          : '0 8px 24px -16px rgba(0, 0, 0, 0.7)',
+        transition: 'border-color 200ms ease, box-shadow 200ms ease, background-image 200ms ease',
       }}
     >
-      <Avatar
-        src={picture}
-        alt={name}
+      {isAssistant && (
+        <Chip
+          icon={<AutoAwesomeIcon sx={{ fontSize: 13, color: '#e9d5ff !important' }} />}
+          label="AI Facilitator"
+          size="small"
+          sx={{
+            position: 'absolute',
+            top: 12,
+            left: 12,
+            height: 24,
+            fontSize: '0.7rem',
+            fontWeight: 600,
+            bgcolor: alpha(ASSISTANT_COLOR, 0.25),
+            color: '#ede9fe',
+            border: `1px solid ${alpha(ASSISTANT_COLOR, 0.45)}`,
+          }}
+        />
+      )}
+      {active && (
+        <Box sx={{ position: 'absolute', top: 14, right: 14 }}>
+          <VoiceWave color={isAssistant ? '#c4b5fd' : color} />
+        </Box>
+      )}
+      <Box
         sx={{
-          width: 96,
-          height: 96,
-          fontSize: 36,
-          bgcolor: picture ? '#fff' : color,
-          animation: active ? `${glow} 1.1s ease-in-out infinite` : 'none',
-          '@media (prefers-reduced-motion: reduce)': { animation: 'none', boxShadow: active ? '0 0 0 5px #7b83eb' : 'none' },
+          p: 0.6,
+          borderRadius: '50%',
+          background: isAssistant
+            ? `linear-gradient(135deg, #8b5cf6 0%, #38bdf8 100%)`
+            : `linear-gradient(135deg, ${color} 0%, ${alpha(color, 0.35)} 100%)`,
+          '--ring': color,
+          '--ring-soft': alpha(color, 0.55),
+          animation: active ? `${glow} 1.15s ease-in-out infinite` : 'none',
+          '@media (prefers-reduced-motion: reduce)': {
+            animation: 'none',
+            boxShadow: active ? `0 0 0 4px ${color}` : 'none',
+          },
         }}
-      >{name.slice(0, 1).toUpperCase()}</Avatar>
-      <Typography fontWeight={600}>{name}</Typography>
-      <Typography variant="caption" sx={{ opacity: 0.7 }}>{note}</Typography>
+      >
+        <Avatar
+          src={picture}
+          alt={name}
+          sx={{
+            width: 88,
+            height: 88,
+            fontSize: 30,
+            fontWeight: 700,
+            letterSpacing: '0.02em',
+            color: '#fff',
+            bgcolor: picture ? '#0f172a' : color,
+            border: '2px solid #0b1020',
+          }}
+        >
+          {initials(name)}
+        </Avatar>
+      </Box>
+      <Typography variant="subtitle1" fontWeight={700} sx={{ color: '#f8fafc', textAlign: 'center' }}>
+        {name}
+      </Typography>
+      {badges.length > 0 && (
+        <Stack direction="row" spacing={0.75} flexWrap="wrap" justifyContent="center" useFlexGap>
+          {badges.map((b, i) => (
+            <Chip
+              key={i}
+              label={b.label}
+              size="small"
+              sx={{
+                height: 22,
+                fontSize: '0.7rem',
+                fontWeight: 600,
+                ...(b.tone === 'turn'
+                  ? { bgcolor: alpha('#10b981', 0.2), color: '#6ee7b7', border: `1px solid ${alpha('#10b981', 0.45)}` }
+                  : b.tone === 'ai'
+                    ? { bgcolor: alpha(ASSISTANT_COLOR, 0.24), color: '#ddd6fe', border: `1px solid ${alpha(ASSISTANT_COLOR, 0.45)}` }
+                    : b.tone === 'muted'
+                      ? { bgcolor: 'rgba(148, 163, 184, 0.12)', color: '#94a3b8' }
+                      : { bgcolor: alpha(color, 0.22), color: '#f1f5f9', border: `1px solid ${alpha(color, 0.35)}` }),
+              }}
+            />
+          ))}
+        </Stack>
+      )}
     </Paper>
   );
 }
@@ -197,11 +358,36 @@ function Tile({ name, active, note, picture, color }: { name: string; active: bo
 function Steps({ steps }: { steps: { text: string; seconds: number | null }[] }) {
   if (!steps.length) return null;
   return (
-    <Stack spacing={0.5} alignSelf="center" aria-live="polite" sx={{ color: '#d6d6d6' }}>
+    <Stack
+      direction="row"
+      spacing={1}
+      flexWrap="wrap"
+      justifyContent="center"
+      useFlexGap
+      aria-live="polite"
+      sx={{ alignSelf: 'center' }}
+    >
       {steps.map((s, i) => (
-        <Stack key={i} direction="row" spacing={1} alignItems="center">
-          {s.seconds === null ? <CircularProgress size={14} color="inherit" /> : <CheckIcon sx={{ fontSize: 16, color: '#6bd47a' }} />}
-          <Typography variant="body2">
+        <Stack
+          key={i}
+          direction="row"
+          spacing={0.8}
+          alignItems="center"
+          sx={{
+            px: 1.5,
+            py: 0.5,
+            borderRadius: 99,
+            bgcolor: 'rgba(15, 23, 42, 0.85)',
+            border: '1px solid rgba(148, 163, 184, 0.16)',
+            color: '#cbd5e1',
+          }}
+        >
+          {s.seconds === null ? (
+            <CircularProgress size={13} sx={{ color: '#a78bfa' }} />
+          ) : (
+            <CheckIcon sx={{ fontSize: 15, color: '#34d399' }} />
+          )}
+          <Typography variant="caption" sx={{ fontWeight: 500 }}>
             {s.text}
             {s.seconds !== null && ` (${s.seconds}s)`}
           </Typography>
@@ -252,6 +438,7 @@ export function PortalPage({ roomName }: { roomName: string }) {
   const quietMic = useRef(false); // your microphone is switched off at the moment
   const announcedSpeaker = useRef('');
   const waitSaid = useRef(false);
+  const captionsEndRef = useRef<HTMLDivElement | null>(null);
   const [notices, setNotices] = useState(0); // short notices being spoken here
   const [countdown, setCountdown] = useState<{ name: string; n: number } | null>(null); // shown as a turn begins
 
@@ -282,9 +469,16 @@ export function PortalPage({ roomName }: { roomName: string }) {
   const announcing = notices > 0;
   // By place in the list of names, which is the same in every browser.
   const colorOf = (name: string) => {
-    const place = people.findIndex((p) => p.display_name === name);
-    return place < 0 ? ASSISTANT_COLOR : PERSON_COLORS[place % PERSON_COLORS.length];
+    const clean = name.trim();
+    if (!clean || clean.toLowerCase() === 'assistant') return ASSISTANT_COLOR;
+    const place = people.findIndex((p) => p.display_name.trim().toLowerCase() === clean.toLowerCase());
+    if (place >= 0) return PERSON_COLORS[place % PERSON_COLORS.length];
+    return PERSON_COLORS[hashIndex(clean.toLowerCase(), PERSON_COLORS.length)];
   };
+
+  useEffect(() => {
+    captionsEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [room?.captions.length]);
   // During the standup the assistant gives the floor: only the person whose turn it is has a live
   // microphone, and not while the assistant is working or talking. Before and after, everyone can talk.
   const inStandup = room?.phase === 'running';
@@ -641,113 +835,499 @@ export function PortalPage({ roomName }: { roomName: string }) {
     else status = room.you.your_turn ? 'Your turn — speak now' : `${room.speaker}'s turn — your mic is off`;
   }
 
-  return (
-    <Box sx={{ minHeight: '100vh', bgcolor: '#1f1f1f', color: '#fff', display: 'flex', flexDirection: 'column', p: 2, gap: 2 }}>
-      <Typography variant="h6">DSA Standup Room{roomName && ` · ${roomName}`}</Typography>
-      {error && <Alert severity="error" onClose={() => setError(null)}>{error}</Alert>}
-      {countdown && (
-        <Backdrop open sx={{ zIndex: 10, flexDirection: 'column', gap: 2, bgcolor: 'rgba(0, 0, 0, 0.85)', textAlign: 'center', p: 2 }}>
-          <Typography variant="h4" fontWeight={700} role="status">
-            {countdown.name === room?.you.name ? `${countdown.name}, your turn` : `${countdown.name}'s turn`}
-          </Typography>
-          <Typography sx={{ fontSize: 120, fontWeight: 700, lineHeight: 1 }}>{countdown.n || 'Start'}</Typography>
-        </Backdrop>
-      )}
+  const statusTone =
+    room?.phase === 'running' && room.you.your_turn && !room.busy && !speaking
+      ? 'turn'
+      : room?.busy || sending || speaking
+        ? 'ai'
+        : 'default';
 
-      {!token ? (
-        <Paper sx={{ m: 'auto', p: 3, width: '100%', maxWidth: 420 }}>
-          <Stack spacing={2}>
-            <Typography fontWeight={600}>Join the team standup</Typography>
-            <TextField select label="Your name" value={personId} onChange={(e) => setPersonId(Number(e.target.value))}>
-              {people.map((p) => (
-                <MenuItem key={p.id} value={p.id}>{p.display_name}</MenuItem>
-              ))}
-            </TextField>
-            {needsPassword && (
-              <TextField type="password" label="Room code or password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-            )}
-            <Typography variant="caption" color="text.secondary">
-              Others hear you before and after the standup; during it, only while it is your turn. You will talk with an AI assistant. Your answers are sent to an AI provider to be converted to text, shown as
-              captions to everyone in the room, and summarised for the organiser. Use headphones if you can.
-            </Typography>
-            <Button variant="contained" onClick={() => void join()} loading={joining} loadingPosition="start" disabled={!personId || (needsPassword && !password)}>
-              {joining ? 'Joining…' : 'Join now'}
-            </Button>
-            {joining && (
-              <Typography variant="caption" color="text.secondary">
-                If this takes more than a few seconds, the connection is dropping requests. It keeps trying by itself.
-              </Typography>
-            )}
-          </Stack>
-        </Paper>
-      ) : (
-        <>
-          <Typography align="center" fontWeight={700} role="status">{status}</Typography>
-          <Steps
-            steps={[
-              // Until the server has the recording, the only step is the upload.
-              ...(sending && !room?.busy
-                ? [{ text: 'Sending your answer', seconds: null }]
-                : (room?.steps ?? [])),
-              ...(speaking ? [{ text: 'Assistant is speaking', seconds: null }] : []),
-            ]}
-          />
-          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} flex={1}>
-            <Box sx={{ flex: 2, display: 'grid', gap: 2, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
-              <Tile name="Assistant" picture="/logo.webp" active={speaking} note="AI" />
-              {room?.members.map((m) => {
-                const me = m.name === room.you.name;
-                const turn = room.speaker === m.name;
-                return (
-                  <Tile
-                    key={m.name}
-                    name={m.name}
-                    color={colorOf(m.name)}
-                    active={me ? talking : m.talking}
-                    note={[
-                      me && 'You',
-                      m.host && 'Host',
-                      me && muted && 'Muted',
-                      (me ? !muted && !micLive : inStandup && !turn) && 'Mic off',
-                      turn && 'Their turn',
-                    ].filter(Boolean).join(' · ')}
+  const assistantBadges: TileBadge[] = [
+    ...(speaking ? [{ label: 'Speaking', tone: 'ai' as const }] : []),
+    ...(!speaking && (room?.busy || sending) ? [{ label: 'Thinking…', tone: 'ai' as const }] : []),
+    ...(!speaking && !room?.busy && !sending ? [{ label: 'Ready', tone: 'muted' as const }] : []),
+  ];
+
+  return (
+    <ThemeProvider theme={theme}>
+      <CssBaseline />
+      <Box
+        sx={{
+          minHeight: '100vh',
+          bgcolor: '#090d16',
+          backgroundImage:
+            'radial-gradient(ellipse 80% 50% at 50% -20%, rgba(124, 58, 237, 0.16), transparent), radial-gradient(ellipse 60% 40% at 100% 100%, rgba(14, 165, 233, 0.08), transparent)',
+          color: '#f8fafc',
+          display: 'flex',
+          flexDirection: 'column',
+          px: { xs: 2, md: 3 },
+          py: 2,
+          gap: 2,
+        }}
+      >
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          flexWrap="wrap"
+          gap={1.5}
+          sx={{
+            pb: 1.5,
+            borderBottom: '1px solid rgba(148, 163, 184, 0.12)',
+          }}
+        >
+          <Stack direction="row" spacing={1.25} alignItems="center">
+            <Avatar src="/logo.webp" alt="DSA" sx={{ width: 34, height: 34, bgcolor: '#1e1b4b', border: '1px solid rgba(124, 58, 237, 0.45)' }} />
+            <Box>
+              <Stack direction="row" spacing={1} alignItems="center">
+                <Typography variant="h6" sx={{ fontWeight: 700, lineHeight: 1.2 }}>
+                  DSA Standup Room
+                </Typography>
+                {roomName && (
+                  <Chip
+                    label={roomName}
+                    size="small"
+                    sx={{
+                      height: 22,
+                      fontSize: '0.72rem',
+                      fontWeight: 600,
+                      bgcolor: alpha(ASSISTANT_COLOR, 0.2),
+                      color: '#ddd6fe',
+                      border: `1px solid ${alpha(ASSISTANT_COLOR, 0.4)}`,
+                    }}
                   />
-                );
-              })}
+                )}
+              </Stack>
+              <Typography variant="caption" sx={{ color: '#94a3b8' }}>
+                AI-facilitated daily standup
+              </Typography>
             </Box>
-            <Paper sx={{ flex: 1, p: 2, bgcolor: '#292929', color: '#fff', maxHeight: '60vh', overflowY: 'auto' }}>
-              <Typography fontWeight={600} gutterBottom>Captions</Typography>
-              {room?.captions.map((c, i) => (
-                <Box key={i} sx={{ mb: 1.5 }}>
-                  <Chip label={c.who} size="small" sx={{ bgcolor: colorOf(c.who), color: '#fff', fontWeight: 600, mb: 0.5 }} />
-                  <Typography variant="body2">{c.text}</Typography>
+          </Stack>
+
+          {room && (
+            <Stack direction="row" spacing={1} alignItems="center">
+              <Chip
+                icon={<GroupsOutlinedIcon sx={{ fontSize: 15 }} />}
+                label={`${room.members.length} ${room.members.length === 1 ? 'participant' : 'participants'}`}
+                size="small"
+                sx={{ bgcolor: 'rgba(148, 163, 184, 0.12)', color: '#e2e8f0' }}
+              />
+              <Chip
+                label={room.phase === 'running' ? 'Live' : room.phase === 'done' ? 'Completed' : 'Waiting'}
+                size="small"
+                sx={{
+                  fontWeight: 700,
+                  ...(room.phase === 'running'
+                    ? { bgcolor: alpha('#10b981', 0.2), color: '#6ee7b7', border: `1px solid ${alpha('#10b981', 0.4)}` }
+                    : room.phase === 'done'
+                      ? { bgcolor: alpha('#38bdf8', 0.18), color: '#7dd3fc', border: `1px solid ${alpha('#38bdf8', 0.35)}` }
+                      : { bgcolor: alpha('#f59e0b', 0.18), color: '#fcd34d', border: `1px solid ${alpha('#f59e0b', 0.35)}` }),
+                }}
+              />
+            </Stack>
+          )}
+        </Stack>
+
+        {error && (
+          <Alert severity="error" onClose={() => setError(null)} sx={{ maxWidth: 720, mx: 'auto', width: '100%' }}>
+            {error}
+          </Alert>
+        )}
+
+        {countdown && (
+          <Backdrop
+            open
+            sx={{
+              zIndex: 20,
+              flexDirection: 'column',
+              gap: 2,
+              bgcolor: 'rgba(9, 13, 22, 0.88)',
+              backdropFilter: 'blur(10px)',
+              textAlign: 'center',
+              p: 2,
+            }}
+          >
+            <Chip
+              label={countdown.name === room?.you.name ? 'Your turn next' : 'Up next'}
+              sx={{
+                bgcolor: colorOf(countdown.name),
+                color: '#fff',
+                fontWeight: 700,
+                px: 1,
+              }}
+            />
+            <Typography variant="h4" fontWeight={800} role="status">
+              {countdown.name === room?.you.name ? `${countdown.name}, your turn` : `${countdown.name}'s turn`}
+            </Typography>
+            <Typography
+              sx={{
+                fontSize: { xs: 96, sm: 132 },
+                fontWeight: 800,
+                lineHeight: 1,
+                color: '#fff',
+                textShadow: `0 0 40px ${alpha(colorOf(countdown.name), 0.75)}`,
+              }}
+            >
+              {countdown.n || 'Start'}
+            </Typography>
+          </Backdrop>
+        )}
+
+        {!token ? (
+          <Paper
+            elevation={0}
+            sx={{
+              m: 'auto',
+              p: { xs: 3, sm: 4 },
+              width: '100%',
+              maxWidth: 440,
+              borderRadius: 4,
+              bgcolor: 'rgba(17, 24, 39, 0.85)',
+              backdropFilter: 'blur(14px)',
+              border: '1px solid rgba(148, 163, 184, 0.16)',
+              boxShadow: '0 24px 60px -20px rgba(0, 0, 0, 0.75)',
+            }}
+          >
+            <Stack spacing={2.5}>
+              <Stack direction="row" spacing={1.5} alignItems="center">
+                <Box
+                  sx={{
+                    p: 0.5,
+                    borderRadius: '50%',
+                    background: 'linear-gradient(135deg, #7c3aed 0%, #38bdf8 100%)',
+                  }}
+                >
+                  <Avatar src="/logo.webp" alt="DSA" sx={{ width: 44, height: 44, bgcolor: '#0f172a' }} />
                 </Box>
-              ))}
-            </Paper>
-          </Stack>
-          <Stack direction="row" spacing={2} justifyContent="center" sx={{ position: 'sticky', bottom: 0, zIndex: 1, py: 1.5, bgcolor: '#1f1f1f' }}>
-            {room?.you.host && room.phase !== 'running' && (
-              <Button variant="contained" color="success" startIcon={<PlayArrowIcon />} loading={acting === 'start'} loadingPosition="start" disabled={room.busy || acting !== null} onClick={() => void hostAction('start')}>
-                Start standup
+                <Box>
+                  <Typography variant="h6" fontWeight={700}>
+                    Join the team standup
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Pick your name to enter the voice room
+                  </Typography>
+                </Box>
+              </Stack>
+
+              <TextField
+                select
+                fullWidth
+                label="Your name"
+                value={personId}
+                onChange={(e) => setPersonId(Number(e.target.value))}
+              >
+                {people.map((p, idx) => (
+                  <MenuItem key={p.id} value={p.id}>
+                    <Stack direction="row" spacing={1.25} alignItems="center">
+                      <Box
+                        sx={{
+                          width: 10,
+                          height: 10,
+                          borderRadius: '50%',
+                          bgcolor: PERSON_COLORS[idx % PERSON_COLORS.length],
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span>{p.display_name}</span>
+                    </Stack>
+                  </MenuItem>
+                ))}
+              </TextField>
+
+              {needsPassword && (
+                <TextField
+                  fullWidth
+                  type="password"
+                  label="Room code or password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              )}
+
+              <Box
+                sx={{
+                  p: 1.5,
+                  borderRadius: 2,
+                  bgcolor: 'rgba(15, 23, 42, 0.7)',
+                  border: '1px solid rgba(148, 163, 184, 0.12)',
+                }}
+              >
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', lineHeight: 1.55 }}>
+                  Others hear you before and after the standup; during it, only while it is your turn. You will talk with an AI assistant. Your answers are sent to an AI provider to be converted to text, shown as
+                  captions to everyone in the room, and summarised for the organiser. Use headphones if you can.
+                </Typography>
+              </Box>
+
+              <Button
+                variant="contained"
+                size="large"
+                onClick={() => void join()}
+                loading={joining}
+                loadingPosition="start"
+                disabled={!personId || (needsPassword && !password)}
+                sx={{ py: 1.25, fontWeight: 700 }}
+              >
+                {joining ? 'Joining…' : 'Join now'}
               </Button>
-            )}
-            {room?.you.host && room.phase === 'running' && (
-              <Button variant="outlined" color="inherit" startIcon={<SkipNextIcon />} loading={acting === 'skip'} loadingPosition="start" disabled={room.busy || acting !== null} onClick={() => void hostAction('skip')}>
-                Skip person
-              </Button>
-            )}
-            <Button variant="outlined" color="inherit" startIcon={muted || !micLive ? <MicOffIcon /> : <MicIcon />} onClick={toggleMute} disabled={inStandup && !room?.you.your_turn}>
-              {inStandup && !room?.you.your_turn ? 'Mic off (not your turn)' : muted ? 'Unmute' : 'Mute'}
-            </Button>
-            <Button variant="contained" startIcon={<CheckIcon />} loading={sending} loadingPosition="start" disabled={!recording} onClick={() => stopRecording(true)}>
-              {sending ? 'Sending…' : "I'm done"}
-            </Button>
-            <Button variant="contained" color="error" startIcon={<CallEndIcon />} onClick={leave}>
-              Leave
-            </Button>
-          </Stack>
-        </>
-      )}
-    </Box>
+
+              {joining && (
+                <Typography variant="caption" color="text.secondary" align="center">
+                  If this takes more than a few seconds, the connection is dropping requests. It keeps trying by itself.
+                </Typography>
+              )}
+            </Stack>
+          </Paper>
+        ) : (
+          <>
+            <Stack spacing={1} alignItems="center">
+              <Box
+                role="status"
+                sx={{
+                  px: 2.5,
+                  py: 0.9,
+                  borderRadius: 99,
+                  fontWeight: 700,
+                  fontSize: '0.92rem',
+                  textAlign: 'center',
+                  border: '1px solid',
+                  ...(statusTone === 'turn'
+                    ? {
+                        bgcolor: alpha('#10b981', 0.16),
+                        borderColor: alpha('#10b981', 0.45),
+                        color: '#a7f3d0',
+                      }
+                    : statusTone === 'ai'
+                      ? {
+                          bgcolor: alpha(ASSISTANT_COLOR, 0.18),
+                          borderColor: alpha(ASSISTANT_COLOR, 0.45),
+                          color: '#ede9fe',
+                        }
+                      : {
+                          bgcolor: 'rgba(17, 24, 39, 0.85)',
+                          borderColor: 'rgba(148, 163, 184, 0.18)',
+                          color: '#e2e8f0',
+                        }),
+                }}
+              >
+                {status}
+              </Box>
+              <Steps
+                steps={[
+                  // Until the server has the recording, the only step is the upload.
+                  ...(sending && !room?.busy
+                    ? [{ text: 'Sending your answer', seconds: null }]
+                    : (room?.steps ?? [])),
+                  ...(speaking ? [{ text: 'Assistant is speaking', seconds: null }] : []),
+                ]}
+              />
+            </Stack>
+
+            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2.5} flex={1} sx={{ minHeight: 0 }}>
+              <Box
+                sx={{
+                  flex: 2,
+                  display: 'grid',
+                  gap: 2,
+                  alignContent: 'start',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                }}
+              >
+                <Tile
+                  name="Assistant"
+                  picture="/logo.webp"
+                  color={ASSISTANT_COLOR}
+                  isAssistant
+                  active={speaking}
+                  highlight={Boolean(room?.busy || sending)}
+                  badges={assistantBadges}
+                />
+                {room?.members.map((m) => {
+                  const me = m.name === room.you.name;
+                  const turn = room.speaker === m.name;
+                  const badges: TileBadge[] = [
+                    ...(me ? [{ label: 'You' }] : []),
+                    ...(m.host ? [{ label: 'Host' }] : []),
+                    ...(turn ? [{ label: me ? 'Your turn' : 'Their turn', tone: 'turn' as const }] : []),
+                    ...(me && muted ? [{ label: 'Muted', tone: 'muted' as const }] : []),
+                    ...((me ? !muted && !micLive : inStandup && !turn) ? [{ label: 'Mic off', tone: 'muted' as const }] : []),
+                  ];
+                  return (
+                    <Tile
+                      key={m.name}
+                      name={m.name}
+                      color={colorOf(m.name)}
+                      active={me ? talking : m.talking}
+                      highlight={turn}
+                      badges={badges}
+                    />
+                  );
+                })}
+              </Box>
+
+              <Paper
+                elevation={0}
+                sx={{
+                  flex: 1,
+                  minWidth: { md: 320 },
+                  maxWidth: { md: 420 },
+                  display: 'flex',
+                  flexDirection: 'column',
+                  borderRadius: 4,
+                  bgcolor: '#111827',
+                  border: '1px solid rgba(148, 163, 184, 0.14)',
+                  maxHeight: { xs: '48vh', md: '68vh' },
+                  overflow: 'hidden',
+                }}
+              >
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  justifyContent="space-between"
+                  sx={{
+                    px: 2,
+                    py: 1.5,
+                    borderBottom: '1px solid rgba(148, 163, 184, 0.12)',
+                    bgcolor: 'rgba(15, 23, 42, 0.65)',
+                  }}
+                >
+                  <Stack direction="row" spacing={1} alignItems="center">
+                    <SubtitlesOutlinedIcon sx={{ fontSize: 18, color: '#a78bfa' }} />
+                    <Typography variant="subtitle2" fontWeight={700}>
+                      Captions
+                    </Typography>
+                  </Stack>
+                  <Chip
+                    label={room?.captions.length ?? 0}
+                    size="small"
+                    sx={{ height: 20, fontSize: '0.7rem', bgcolor: 'rgba(148, 163, 184, 0.14)', color: '#cbd5e1' }}
+                  />
+                </Stack>
+
+                <Box sx={{ p: 2, overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                  {!room?.captions.length ? (
+                    <Typography variant="body2" sx={{ color: '#64748b', m: 'auto', textAlign: 'center', py: 4 }}>
+                      Live captions will appear here as each speaker talks.
+                    </Typography>
+                  ) : (
+                    room.captions.map((c, i) => {
+                      const speakerColor = colorOf(c.who);
+                      return (
+                        <Box
+                          key={i}
+                          sx={{
+                            pl: 1.5,
+                            py: 0.75,
+                            pr: 1,
+                            borderLeft: `3px solid ${speakerColor}`,
+                            borderRadius: '0 10px 10px 0',
+                            bgcolor: alpha(speakerColor, 0.08),
+                          }}
+                        >
+                          <Chip
+                            label={c.who}
+                            size="small"
+                            sx={{
+                              backgroundColor: speakerColor,
+                              color: '#fff',
+                              fontWeight: 700,
+                              fontSize: '0.72rem',
+                              height: 22,
+                              mb: 0.6,
+                            }}
+                          />
+                          <Typography variant="body2" sx={{ color: '#e2e8f0', lineHeight: 1.5 }}>
+                            {c.text}
+                          </Typography>
+                        </Box>
+                      );
+                    })
+                  )}
+                  <div ref={captionsEndRef} />
+                </Box>
+              </Paper>
+            </Stack>
+
+            <Box sx={{ position: 'sticky', bottom: 12, zIndex: 5, display: 'flex', justifyContent: 'center', pt: 1 }}>
+              <Stack
+                direction="row"
+                spacing={1.25}
+                flexWrap="wrap"
+                justifyContent="center"
+                useFlexGap
+                sx={{
+                  px: 2,
+                  py: 1.25,
+                  borderRadius: 99,
+                  bgcolor: 'rgba(15, 23, 42, 0.88)',
+                  backdropFilter: 'blur(14px)',
+                  border: '1px solid rgba(148, 163, 184, 0.18)',
+                  boxShadow: '0 16px 40px -12px rgba(0, 0, 0, 0.8)',
+                }}
+              >
+                {room?.you.host && room.phase !== 'running' && (
+                  <Button
+                    variant="contained"
+                    color="success"
+                    startIcon={<PlayArrowIcon />}
+                    loading={acting === 'start'}
+                    loadingPosition="start"
+                    disabled={room.busy || acting !== null}
+                    onClick={() => void hostAction('start')}
+                    sx={{ borderRadius: 99 }}
+                  >
+                    Start standup
+                  </Button>
+                )}
+                {room?.you.host && room.phase === 'running' && (
+                  <Button
+                    variant="outlined"
+                    color="inherit"
+                    startIcon={<SkipNextIcon />}
+                    loading={acting === 'skip'}
+                    loadingPosition="start"
+                    disabled={room.busy || acting !== null}
+                    onClick={() => void hostAction('skip')}
+                    sx={{ borderRadius: 99 }}
+                  >
+                    Skip person
+                  </Button>
+                )}
+                <Button
+                  variant="outlined"
+                  color="inherit"
+                  startIcon={muted || !micLive ? <MicOffIcon /> : <MicIcon />}
+                  onClick={toggleMute}
+                  disabled={inStandup && !room?.you.your_turn}
+                  sx={{ borderRadius: 99 }}
+                >
+                  {inStandup && !room?.you.your_turn ? 'Mic off (not your turn)' : muted ? 'Unmute' : 'Mute'}
+                </Button>
+                <Button
+                  variant="contained"
+                  startIcon={<CheckIcon />}
+                  loading={sending}
+                  loadingPosition="start"
+                  disabled={!recording}
+                  onClick={() => stopRecording(true)}
+                  sx={{ borderRadius: 99 }}
+                >
+                  {sending ? 'Sending…' : "I'm done"}
+                </Button>
+                <Button
+                  variant="contained"
+                  color="error"
+                  startIcon={<CallEndIcon />}
+                  onClick={leave}
+                  sx={{ borderRadius: 99 }}
+                >
+                  Leave
+                </Button>
+              </Stack>
+            </Box>
+          </>
+        )}
+      </Box>
+    </ThemeProvider>
   );
 }
