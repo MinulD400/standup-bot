@@ -63,21 +63,39 @@ const voiceBar = keyframes`
   50% { transform: scaleY(1); opacity: 1; }
 `;
 
-// One voice for everything the browser says: an installed one starts at once and keeps clear gaps between words.
+// Starts at once and keeps clear gaps between words, but can sound mechanical.
 function installedVoice(): SpeechSynthesisVoice | null {
   return window.speechSynthesis.getVoices().find((v) => v.localService && v.lang.startsWith('en')) ?? null;
 }
 
-function browserSay(text: string, notice = false): Promise<void> {
+// The most human voice this browser has, for when the server's voice fails. Not every browser has one.
+function humanVoice(): SpeechSynthesisVoice | null {
+  const english = window.speechSynthesis.getVoices().filter((v) => v.lang.startsWith('en'));
+  return (
+    english.find((v) => /natural/i.test(v.name)) ??
+    english.find((v) => /google (us|uk) english/i.test(v.name)) ??
+    installedVoice()
+  );
+}
+
+// A notice uses the installed voice, which starts at once. The assistant's own lines use the most human one.
+function browserSay(text: string, notice = false, chosen = notice ? installedVoice() : humanVoice()): Promise<void> {
   return new Promise((resolve) => {
     const voice = new SpeechSynthesisUtterance(text);
     voice.lang = 'en-US';
-    voice.voice = installedVoice();
+    voice.voice = chosen;
     // Some browsers never fire "end", so give up after a generous estimate.
     const fallback = setTimeout(resolve, text.split(/\s+/).length * 600 + 5000);
-    voice.onend = voice.onerror = () => {
+    voice.onend = () => {
       clearTimeout(fallback);
       resolve();
+    };
+    voice.onerror = (event) => {
+      clearTimeout(fallback);
+      // An online voice can fail where the installed one works. Being cut off on purpose is not a failure.
+      const failed = event.error !== 'canceled' && event.error !== 'interrupted';
+      if (failed && chosen && !chosen.localService) void browserSay(text, true, installedVoice()).then(resolve);
+      else resolve();
     };
     if (!notice) window.speechSynthesis.cancel();
     window.speechSynthesis.speak(voice);
@@ -139,6 +157,14 @@ function schedule(ctx: AudioContext, buffer: AudioBuffer, from: number): { end: 
   return { end, done };
 }
 
+// Piece by piece, because some online voices stop part-way through a long text.
+async function browserLines(parts: string[], run: number): Promise<void> {
+  for (const part of parts) {
+    if (run !== speechRun) return;
+    await browserSay(part);
+  }
+}
+
 // The server cuts the line into pieces, so that it can make their audio before we ask.
 async function say(ctx: AudioContext | null, token: string, parts: string[]): Promise<void> {
   speechRun += 1; // abandon the previous line
@@ -151,7 +177,7 @@ async function say(ctx: AudioContext | null, token: string, parts: string[]): Pr
     await Promise.race([ctx.resume().catch(() => undefined), new Promise((r) => setTimeout(r, 500))]);
     if (run !== speechRun) return;
   }
-  if (!ctx || ctx.state !== 'running' || Date.now() < naturalVoiceOffUntil) return browserSay(parts.join(' '));
+  if (!ctx || ctx.state !== 'running' || Date.now() < naturalVoiceOffUntil) return browserLines(parts, run);
   const clips = parts.map((part) =>
     fetchRetry(
       '/api/room/speak',
@@ -176,7 +202,7 @@ async function say(ctx: AudioContext | null, token: string, parts: string[]): Pr
     if (!clip) {
       await last.done;
       if (run !== speechRun) return;
-      return browserSay(parts.slice(i).join(' '));
+      return browserLines(parts.slice(i), run);
     }
     last = schedule(ctx, clip, last.end);
   }
