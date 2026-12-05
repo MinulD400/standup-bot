@@ -43,6 +43,8 @@ export const api = {
   getMeeting: (id: string) => request<Meeting>(`/api/meetings/${id}`),
   createMeeting: (body: { title: string; join_url?: string | null; participant_ids: number[] }) =>
     request<Meeting>('/api/meetings', { method: 'POST', body: JSON.stringify(body) }),
+  deleteMeeting: (id: string) => request<void>(`/api/meetings/${id}`, { method: 'DELETE' }),
+  clearMeetings: () => request<void>('/api/meetings', { method: 'DELETE' }),
   joinMeeting: (id: string) => request<Meeting>(`/api/meetings/${id}/join`, { method: 'POST' }),
   startMeeting: (id: string) => request<UtteranceReply>(`/api/meetings/${id}/start`, { method: 'POST' }),
   simulateUtterance: (id: string, body: { speaker?: string | null; text: string }) =>

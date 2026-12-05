@@ -49,9 +49,9 @@ _NO_MORE = re.compile(r"\b(that'?s (all|it)|that is (all|it)|only (that|this|one
 _CONFIRM_FIX = "Will you fix it?"
 CAPEX_CONTACT = "Rusiru aiya"  # who gives out CapEx codes
 _QUESTIONS = {
-    DONE: "last ticket you finished last sprint?",
-    CURRENT: "Which ticket are you on now?",
-    BLOCKERS: "Any blockers?",
+    DONE: "what was the last ticket you finished last sprint?",
+    CURRENT: "Which ticket are you working on now?",
+    BLOCKERS: "Do you have any blockers?",
 }
 _BLOCKER_PROMPT = (
     'Someone was asked in a standup whether anything blocks them. Reply with only JSON: {"blocker": "..."} '
@@ -118,7 +118,7 @@ class ScriptedAgent(ConversationAgent):
         named = self._named(text)
         if pending and not named:
             if _NO.search(text):
-                return self._say("Which number then?")
+                return self._say("Okay, which number is it then?")
             if _YES.search(text) or (_AGREES.search(text) and not _DISAGREES.search(text)):
                 return self._check(pending[0])
             if not _SKIP.search(text):  # unclear: ask again about the same ticket
@@ -130,8 +130,8 @@ class ScriptedAgent(ConversationAgent):
             if _NO.search(text) or _SKIP.search(text) or _NOTHING.search(text) or _NO_MORE.search(text):
                 return self._move_on("Okay.")
             if _ACCEPTS.search(text):
-                return self._say("Which one?")
-            return self._clarify("Any other ticket? Say the number, or no.")
+                return self._say("Which one is it?")
+            return self._clarify("Any other ticket you are working on? Just say the number, or no.")
         if _SKIP.search(text):
             return self._move_on("Okay, skipping.")
         if self._unclear:
@@ -200,11 +200,23 @@ class ScriptedAgent(ConversationAgent):
                 self._more = False
                 return self._say(f"{verdict} {_QUESTIONS[CURRENT]}")
             return self._after_ticket(verdict)
+        # They only get this far with their own ticket, so say that, and whether the status is right.
+        status_ok = not any("status" in e or e.startswith("already") for e in errors)
+        found = f"{key} is assigned to you{' and the status is correct' if status_ok else ''}."
         if errors:
             self._fixing, self._fix_asked, self._unclear = key, 0, 0
-            return self._say(f"{key}: {'; '.join(errors)}. {_CONFIRM_FIX}")
-        fine = f"{key} is good." if self._stage == DONE else f"{key} status is correct."
-        return self._after_ticket(fine, key)
+            question = _CONFIRM_FIX if any("CapEx" not in e for e in errors) else "Will you ask?"
+            return self._say(f"{found} {self._to_fix(errors)} {question}")
+        return self._after_ticket(found, key)
+
+    @staticmethod
+    def _to_fix(errors: list[str]) -> str:
+        """Their own fixes are listed apart from the CapEx code, which someone else gives out."""
+        own = [e for e in errors if "CapEx" not in e]
+        words = [f"Please fix: {'; '.join(own)}."] if own else []
+        if len(own) < len(errors):
+            words.append(f"There is no CapEx code, ask {CAPEX_CONTACT} for it.")
+        return " ".join(words)
 
     def _theirs(self, issue: Any) -> bool:
         if self._account_id and issue.assignee_id:
@@ -270,7 +282,7 @@ class ScriptedAgent(ConversationAgent):
         self._note(key, issue, "; ".join(errors))
         if not self._fix_asked:
             self._fix_asked += 1
-            return self._say(f"Still: {'; '.join(errors)}. {_CONFIRM_FIX}")
+            return self._say(f"Not fixed yet. {self._to_fix(errors)} {_CONFIRM_FIX}")
         return self._after_ticket("Noted.", key)
 
     def _after_ticket(self, remark: str, key: str | None = None) -> AgentTurn:
@@ -302,7 +314,7 @@ class ScriptedAgent(ConversationAgent):
         if self._stage == DONE or len(self.updates[self._person.display_name].today) >= MAX_CURRENT:
             return self._move_on(remark)
         self._more = True
-        return self._say(f"{remark} Any other ticket?")
+        return self._say(f"{remark} Any other ticket you are currently working on?")
 
     def _move_on(self, remark: str) -> AgentTurn:
         self._stage = CURRENT if self._stage == DONE else BLOCKERS
@@ -326,14 +338,14 @@ class ScriptedAgent(ConversationAgent):
             if self._asked:
                 return self._ask_extra("Okay, no blockers.")
             self._asked += 1
-            return self._say("Sorry, any blockers?")
+            return self._say("Sorry, do you have any blockers?")
         self.updates[self._person.display_name].blockers = [BlockerItem(description=blocker)]
         return self._ask_extra("Blocker noted.")
 
     # ------------------------------------------------------------------ anything else, then the end
     def _ask_extra(self, remark: str) -> AgentTurn:
         self._stage = EXTRA
-        return self._say(f"{remark} Anything else?")
+        return self._say(f"{remark} Is there anything else you want to add?")
 
     def _extra(self, text: str) -> AgentTurn:
         if _NOTHING.search(text) or (_NO_MORE.search(text) and len(text.split()) <= 6):

@@ -23,9 +23,28 @@ import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
 import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded';
 import AutoFixHighOutlinedIcon from '@mui/icons-material/AutoFixHighOutlined';
 import AssignmentTurnedInOutlinedIcon from '@mui/icons-material/AssignmentTurnedInOutlined';
+import ForumOutlinedIcon from '@mui/icons-material/ForumOutlined';
 import { api } from '../services/api';
 import { IssueKeyBadge, StatusPill, UserAvatar } from '../components/StatusChip';
 import type { ApprovedReport, ReportListItem } from '../types';
+
+function parseNote(raw: string): { issueKey: string | null; label: string | null; body: string } {
+  const colon = raw.indexOf(':');
+  if (colon > 0 && colon <= 48) {
+    const prefix = raw.slice(0, colon).trim();
+    const body = raw.slice(colon + 1).trim();
+    const keyMatch = /^([A-Z][A-Z0-9]+-\d+)\b(.*)$/i.exec(prefix);
+    if (keyMatch) {
+      return {
+        issueKey: keyMatch[1].toUpperCase(),
+        label: keyMatch[2].trim() || null,
+        body: body || raw,
+      };
+    }
+    return { issueKey: null, label: prefix, body: body || raw };
+  }
+  return { issueKey: null, label: null, body: raw };
+}
 
 interface Props {
   initialReportId: string | null;
@@ -283,13 +302,20 @@ export function ReportsPage({ initialReportId }: Props) {
                 </Box>
 
                 {/* Participant Summaries */}
-                <Stack spacing={2}>
+                <Stack spacing={2.5}>
                   {selected.summary_document && (
-                    <Box sx={{ p: 2, border: '1px solid', borderColor: 'primary.main', borderRadius: 1 }}>
-                      <Typography variant="subtitle1" fontWeight={600} gutterBottom>
+                    <Box
+                      sx={{
+                        p: 2.5,
+                        borderRadius: 2.5,
+                        bgcolor: alpha('#6366F1', 0.08),
+                        border: `1px solid ${alpha('#6366F1', 0.28)}`,
+                      }}
+                    >
+                      <Typography variant="subtitle1" fontWeight={700} gutterBottom>
                         Summary (AI-written, check before sharing)
                       </Typography>
-                      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap' }}>
+                      <Typography variant="body2" sx={{ whiteSpace: 'pre-wrap', fontSize: '0.9rem', lineHeight: 1.75, color: '#e2e8f0' }}>
                         {selected.summary_document}
                       </Typography>
                     </Box>
@@ -299,15 +325,15 @@ export function ReportsPage({ initialReportId }: Props) {
                     <Box
                       key={p.participant}
                       sx={{
-                        p: 2,
-                        borderRadius: 2.5,
-                        bgcolor: 'rgba(9, 13, 22, 0.45)',
-                        border: '1px solid rgba(148, 163, 184, 0.12)',
+                        p: 2.25,
+                        borderRadius: 3,
+                        bgcolor: 'rgba(9, 13, 22, 0.5)',
+                        border: '1px solid rgba(148, 163, 184, 0.14)',
                       }}
                     >
-                      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.25}>
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" mb={1.75}>
                         <Stack direction="row" spacing={1.25} alignItems="center">
-                          <UserAvatar name={p.participant} size={28} />
+                          <UserAvatar name={p.participant} size={32} />
                           <Typography variant="subtitle1" fontWeight={700}>
                             {p.participant}
                           </Typography>
@@ -318,51 +344,125 @@ export function ReportsPage({ initialReportId }: Props) {
                         />
                       </Stack>
 
-                      <Stack spacing={0.75}>
+                      <Stack spacing={1.1}>
                         {p.verified.map((line, i) => (
-                          <Stack key={`v${i}`} direction="row" spacing={1} alignItems="flex-start">
-                            <VerifiedOutlinedIcon sx={{ fontSize: 16, color: 'success.main', mt: 0.25, flexShrink: 0 }} />
-                            <Typography variant="body2" color="success.light">
+                          <Stack
+                            key={`v${i}`}
+                            direction="row"
+                            spacing={1.25}
+                            alignItems="flex-start"
+                            sx={{
+                              px: 1.5,
+                              py: 1,
+                              borderRadius: 2,
+                              bgcolor: alpha('#10B981', 0.08),
+                              border: `1px solid ${alpha('#10B981', 0.2)}`,
+                            }}
+                          >
+                            <VerifiedOutlinedIcon sx={{ fontSize: 17, color: 'success.main', mt: 0.2, flexShrink: 0 }} />
+                            <Typography variant="body2" color="success.light" sx={{ lineHeight: 1.55 }}>
                               <strong>Verified:</strong> {line}
                             </Typography>
                           </Stack>
                         ))}
                         {p.reported.map((line, i) => (
-                          <Stack key={`r${i}`} direction="row" spacing={1} alignItems="flex-start">
-                            <RadioButtonCheckedIcon sx={{ fontSize: 16, color: 'text.secondary', mt: 0.25, flexShrink: 0 }} />
-                            <Typography variant="body2">
+                          <Stack
+                            key={`r${i}`}
+                            direction="row"
+                            spacing={1.25}
+                            alignItems="flex-start"
+                            sx={{
+                              px: 1.5,
+                              py: 1,
+                              borderRadius: 2,
+                              bgcolor: 'rgba(148, 163, 184, 0.06)',
+                              border: '1px solid rgba(148, 163, 184, 0.12)',
+                            }}
+                          >
+                            <RadioButtonCheckedIcon sx={{ fontSize: 17, color: 'text.secondary', mt: 0.2, flexShrink: 0 }} />
+                            <Typography variant="body2" sx={{ lineHeight: 1.55 }}>
                               <strong>Reported:</strong> {line}
                             </Typography>
                           </Stack>
                         ))}
                         {p.needs_confirmation.map((line, i) => (
-                          <Stack key={`n${i}`} direction="row" spacing={1} alignItems="flex-start">
-                            <WarningAmberRoundedIcon sx={{ fontSize: 16, color: 'warning.main', mt: 0.25, flexShrink: 0 }} />
-                            <Typography variant="body2" color="warning.light">
+                          <Stack
+                            key={`n${i}`}
+                            direction="row"
+                            spacing={1.25}
+                            alignItems="flex-start"
+                            sx={{
+                              px: 1.5,
+                              py: 1,
+                              borderRadius: 2,
+                              bgcolor: alpha('#F59E0B', 0.08),
+                              border: `1px solid ${alpha('#F59E0B', 0.24)}`,
+                            }}
+                          >
+                            <WarningAmberRoundedIcon sx={{ fontSize: 17, color: 'warning.main', mt: 0.2, flexShrink: 0 }} />
+                            <Typography variant="body2" color="warning.light" sx={{ lineHeight: 1.55 }}>
                               <strong>Needs confirmation:</strong> {line}
                             </Typography>
                           </Stack>
                         ))}
                         {p.today_plan.map((line, i) => (
-                          <Stack key={`t${i}`} direction="row" spacing={1} alignItems="flex-start">
-                            <ArrowForwardRoundedIcon sx={{ fontSize: 16, color: 'primary.light', mt: 0.25, flexShrink: 0 }} />
-                            <Typography variant="body2" color="text.secondary">
+                          <Stack
+                            key={`t${i}`}
+                            direction="row"
+                            spacing={1.25}
+                            alignItems="flex-start"
+                            sx={{
+                              px: 1.5,
+                              py: 1,
+                              borderRadius: 2,
+                              bgcolor: alpha('#6366F1', 0.08),
+                              border: `1px solid ${alpha('#6366F1', 0.2)}`,
+                            }}
+                          >
+                            <ArrowForwardRoundedIcon sx={{ fontSize: 17, color: 'primary.light', mt: 0.2, flexShrink: 0 }} />
+                            <Typography variant="body2" sx={{ color: '#e2e8f0', lineHeight: 1.55 }}>
                               <strong>Today:</strong> {line}
                             </Typography>
                           </Stack>
                         ))}
                         {p.blockers.map((b, i) => (
-                          <Stack key={`b${i}`} direction="row" spacing={1} alignItems="flex-start">
-                            <WarningAmberRoundedIcon sx={{ fontSize: 16, color: 'error.main', mt: 0.25, flexShrink: 0 }} />
-                            <Typography variant="body2" color="error.light">
+                          <Stack
+                            key={`b${i}`}
+                            direction="row"
+                            spacing={1.25}
+                            alignItems="flex-start"
+                            sx={{
+                              px: 1.5,
+                              py: 1,
+                              borderRadius: 2,
+                              bgcolor: alpha('#F43F5E', 0.09),
+                              border: `1px solid ${alpha('#F43F5E', 0.25)}`,
+                            }}
+                          >
+                            <WarningAmberRoundedIcon sx={{ fontSize: 17, color: 'error.main', mt: 0.2, flexShrink: 0 }} />
+                            <Typography variant="body2" color="error.light" sx={{ lineHeight: 1.55 }}>
                               <strong>Blocker:</strong> {b.description}
                               {b.related_team ? ` (${b.related_team})` : ''}
                             </Typography>
                           </Stack>
                         ))}
                         {p.suggested_jira_updates.map((s, i) => (
-                          <Stack key={`s${i}`} direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-                            <AutoFixHighOutlinedIcon sx={{ fontSize: 16, color: 'info.main', flexShrink: 0 }} />
+                          <Stack
+                            key={`s${i}`}
+                            direction="row"
+                            spacing={1}
+                            alignItems="center"
+                            flexWrap="wrap"
+                            useFlexGap
+                            sx={{
+                              px: 1.5,
+                              py: 1,
+                              borderRadius: 2,
+                              bgcolor: alpha('#38BDF8', 0.08),
+                              border: `1px solid ${alpha('#38BDF8', 0.2)}`,
+                            }}
+                          >
+                            <AutoFixHighOutlinedIcon sx={{ fontSize: 17, color: 'info.main', flexShrink: 0 }} />
                             <IssueKeyBadge issueKey={s.issue_key} />
                             <Typography variant="body2" color="info.light">
                               {s.current_status ?? '?'} → <strong>{s.suggested_status}</strong>
@@ -375,17 +475,90 @@ export function ReportsPage({ initialReportId }: Props) {
 
                   {/* Their own words are not part of the AI summary, so they are always listed. */}
                   {selected.participants.some((p) => p.notes?.length) && (
-                    <Box>
-                      <Typography variant="subtitle1" fontWeight={700} gutterBottom>
-                        Notes
-                      </Typography>
-                      {selected.participants.flatMap((p) =>
-                        (p.notes ?? []).map((note, i) => (
-                          <Typography key={`${p.participant}${i}`} variant="body2">
-                            <strong>{p.participant}</strong> · {note}
+                    <Box
+                      sx={{
+                        p: 2.25,
+                        borderRadius: 3,
+                        bgcolor: 'rgba(9, 13, 22, 0.55)',
+                        border: '1px solid rgba(148, 163, 184, 0.14)',
+                      }}
+                    >
+                      <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between" mb={2}>
+                        <Stack direction="row" spacing={1} alignItems="center">
+                          <ForumOutlinedIcon sx={{ fontSize: 19, color: '#a78bfa' }} />
+                          <Typography variant="subtitle1" fontWeight={700}>
+                            Participant Notes &amp; Captions
                           </Typography>
-                        ))
-                      )}
+                        </Stack>
+                        <Chip
+                          size="small"
+                          label={`${selected.participants.reduce((sum, p) => sum + (p.notes?.length ?? 0), 0)} entries`}
+                          sx={{ bgcolor: 'rgba(148, 163, 184, 0.12)', color: 'text.secondary' }}
+                        />
+                      </Stack>
+
+                      <Stack spacing={2.25}>
+                        {selected.participants
+                          .filter((p) => p.notes?.length)
+                          .map((p) => (
+                            <Box key={`notes-${p.participant}`}>
+                              <Stack direction="row" spacing={1} alignItems="center" mb={1.25}>
+                                <UserAvatar name={p.participant} size={26} />
+                                <Typography variant="subtitle2" fontWeight={700} sx={{ color: '#f8fafc' }}>
+                                  {p.participant}
+                                </Typography>
+                              </Stack>
+
+                              <Stack spacing={1.25}>
+                                {(p.notes ?? []).map((raw, i) => {
+                                  const { issueKey, label, body } = parseNote(raw);
+                                  return (
+                                    <Box
+                                      key={`${p.participant}-${i}`}
+                                      sx={{
+                                        p: 1.75,
+                                        borderRadius: 2.5,
+                                        bgcolor: 'rgba(17, 24, 39, 0.85)',
+                                        border: '1px solid rgba(148, 163, 184, 0.14)',
+                                        borderLeft: `3px solid ${issueKey ? '#6366f1' : '#94a3b8'}`,
+                                      }}
+                                    >
+                                      {(issueKey || label) && (
+                                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap mb={0.9}>
+                                          {issueKey && <IssueKeyBadge issueKey={issueKey} />}
+                                          {label && (
+                                            <Chip
+                                              size="small"
+                                              label={label}
+                                              sx={{
+                                                height: 22,
+                                                fontSize: '0.72rem',
+                                                fontWeight: 600,
+                                                bgcolor: 'rgba(148, 163, 184, 0.14)',
+                                                color: '#cbd5e1',
+                                              }}
+                                            />
+                                          )}
+                                        </Stack>
+                                      )}
+                                      <Typography
+                                        variant="body2"
+                                        sx={{
+                                          fontSize: '0.9rem',
+                                          lineHeight: 1.7,
+                                          color: '#e2e8f0',
+                                          whiteSpace: 'pre-wrap',
+                                        }}
+                                      >
+                                        {body}
+                                      </Typography>
+                                    </Box>
+                                  );
+                                })}
+                              </Stack>
+                            </Box>
+                          ))}
+                      </Stack>
                     </Box>
                   )}
 

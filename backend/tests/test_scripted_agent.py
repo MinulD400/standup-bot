@@ -33,14 +33,14 @@ def test_asks_done_then_current_then_blockers_and_ends():
     after = say("yes").say
     assert "not Done" in after and "'agent' label" in after and "Will you fix it?" in after
     assert say("yes I will").say.endswith("What did you do on it?")
-    assert say("Wrote the API").say.endswith("Which ticket are you on now?")
+    assert say("Wrote the API").say.endswith("Which ticket are you working on now?")
     agent._jira.issues["PROJ-7"] = current("PROJ-7")
     assert say("7").say == "PROJ-7, right?"
     assert say("yes").say.endswith("What are you doing on it?")
     assert say("Building the login page").say == "When will you finish it?"
-    assert say("today").say.endswith("Any other ticket?")
-    assert say("no").say.endswith("Any blockers?")
-    assert say("I need access to the server").say.endswith("Anything else?")
+    assert say("today").say.endswith("Any other ticket you are currently working on?")
+    assert say("no").say.endswith("Do you have any blockers?")
+    assert say("I need access to the server").say.endswith("Is there anything else you want to add?")
     end = say("I am on leave on Friday")
     assert end.complete
     update = agent.updates["Sam"]
@@ -67,12 +67,12 @@ def test_several_current_tickets_and_a_fix_checked_again():
     assert "Any other ticket" in say("skip").say
     say("124")
     assert "Will you fix it?" in say("yes").say
-    assert say("done").say.startswith("Still:")
+    assert say("done").say.startswith("Not fixed yet.")
     agent._jira.issues["PROJ-124"] = current("PROJ-124")
     assert "is fixed" in say("I have updated it").say
     say("reviewing")
     say("Monday")
-    assert say("No, that's all.").say.endswith("Any blockers?")
+    assert say("No, that's all.").say.endswith("Do you have any blockers?")
     assert [i.issue_key for i in agent.updates["Sam"].today] == ["PROJ-7", "PROJ-8", "PROJ-124"]
 
 
@@ -93,7 +93,7 @@ def test_current_work_must_be_in_progress():
     say("skip")
     say("99")
     again = say("yes").say
-    assert "already Done" in again and again.endswith("Which ticket are you on now?")
+    assert "already Done" in again and again.endswith("Which ticket are you working on now?")
     say("130")
     after = say("yes").say
     assert "move it to Dev In Progress" in after and "Will you fix it?" in after
@@ -124,7 +124,8 @@ def test_missing_capex_code_and_time_on_a_story():
     say("skip")
     say("7")
     said = say("yes").say
-    assert "no CapEx code, ask Rusiru aiya for it" in said
+    assert "assigned to you and the status is correct. Please fix:" in said
+    assert "There is no CapEx code, ask Rusiru aiya for it." in said
     assert "move it to its tasks or sub-tasks" in said and "work log" not in said
 
 
@@ -172,7 +173,7 @@ def test_unclear_answers_are_asked_again():
     assert say("DEL124").say == "PROJ-124, right?"  # wrong prefix, right number
     assert say("PAL-124").say == "PROJ-124, right?"
     assert "Yes or no" in say("Hmm.").say
-    assert "PROJ-124:" in say("I assure you can check on that.").say
+    assert "PROJ-124 is assigned to you" in say("I assure you can check on that.").say
 
 
 def test_a_step_is_left_after_two_clarifications():

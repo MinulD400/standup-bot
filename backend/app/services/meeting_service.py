@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.agents.conversation_agent import ConversationAgent
@@ -11,7 +11,7 @@ from app.agents.scripted_agent import ScriptedAgent
 from app.agents.standup_agent import StandupAgent
 from app.agents.team_agent import TeamAgent
 from app.integrations.teams_client import AdapterError, AdapterNotConfigured
-from app.models.models import Meeting, Participant
+from app.models.models import Meeting, Participant, Report
 from app.schemas.api import AdapterEventIn, MeetingCreate
 from app.schemas.standup import AgentTurn, ConversationState, ParticipantRef, ParticipantUpdate
 from app.services import report_service
@@ -39,6 +39,23 @@ def get_meeting(db: Session, meeting_id: str) -> Meeting:
 
 def list_meetings(db: Session) -> list[Meeting]:
     return list(db.scalars(select(Meeting).order_by(Meeting.created_at.desc())))
+
+
+def delete_meeting(container: Container, db: Session, meeting_id: str) -> None:
+    meeting = get_meeting(db, meeting_id)
+    container.sessions.pop(meeting_id, None)
+    db.execute(delete(Report).where(Report.meeting_id == meeting_id))
+    db.delete(meeting)
+    db.commit()
+
+
+def clear_meetings(container: Container, db: Session) -> int:
+    container.sessions.clear()
+    container.reports.clear()
+    db.execute(delete(Report))
+    result = db.execute(delete(Meeting))
+    db.commit()
+    return int(result.rowcount or 0)
 
 
 def _participants_for(db: Session, meeting: Meeting) -> list[ParticipantRef]:

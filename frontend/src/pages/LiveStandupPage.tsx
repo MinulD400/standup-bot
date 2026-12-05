@@ -21,6 +21,7 @@ import CheckCircleOutlineRoundedIcon from '@mui/icons-material/CheckCircleOutlin
 import SendRoundedIcon from '@mui/icons-material/SendRounded';
 import SkipNextRoundedIcon from '@mui/icons-material/SkipNextRounded';
 import AddRoundedIcon from '@mui/icons-material/AddRounded';
+import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded';
 import SmartToyOutlinedIcon from '@mui/icons-material/SmartToyOutlined';
 import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded';
@@ -153,6 +154,27 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
     }
   };
 
+  const handleClearSessions = async () => {
+    if (!meetings.length) return;
+    if (!window.confirm(`Remove all ${meetings.length} standup sessions and their reports? Participants will be kept.`)) {
+      return;
+    }
+    setError(null);
+    setNotice(null);
+    try {
+      await api.clearMeetings();
+      setMeetings([]);
+      setSelectedId('');
+      setMeeting(null);
+      setUpdates([]);
+      setLastPrompt(null);
+      setTurnEvent(null);
+      setNotice('All standup sessions cleared.');
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
   const handleStart = async () => {
     if (!selectedId) return;
     setError(null);
@@ -247,15 +269,30 @@ export function LiveStandupPage({ health, onReportApproved }: Props) {
             {/* Active Session Selector */}
             <Card>
               <CardContent>
-                <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1.5}>
+                <Stack direction="row" alignItems="center" justifyContent="space-between" mb={1.5} gap={1}>
                   <Typography variant="subtitle1" fontWeight={700}>
                     Active Session
                   </Typography>
-                  <Chip
-                    size="small"
-                    label={`${meetings.length} total`}
-                    sx={{ bgcolor: 'rgba(148, 163, 184, 0.1)', color: 'text.secondary' }}
-                  />
+                  <Stack direction="row" spacing={0.75} alignItems="center">
+                    <Chip
+                      size="small"
+                      label={`${meetings.length} total`}
+                      sx={{ bgcolor: 'rgba(148, 163, 184, 0.1)', color: 'text.secondary' }}
+                    />
+                    {meetings.length > 0 && (
+                      <Button
+                        size="small"
+                        color="error"
+                        variant="text"
+                        startIcon={<DeleteOutlineRoundedIcon sx={{ fontSize: 16 }} />}
+                        {...busy('clear')}
+                        onClick={() => void run('clear', handleClearSessions)}
+                        sx={{ minWidth: 0, px: 1 }}
+                      >
+                        Clear all
+                      </Button>
+                    )}
+                  </Stack>
                 </Stack>
                 <TextField
                   select

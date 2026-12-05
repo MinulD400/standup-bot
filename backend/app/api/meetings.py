@@ -31,9 +31,20 @@ def list_meetings(container: Container = Depends(get_container), db: Session = D
     return [_out(container, m) for m in svc.list_meetings(db)]
 
 
+@router.delete("", status_code=204)
+def clear_meetings(container: Container = Depends(get_container), db: Session = Depends(get_db)):
+    """Remove all standup sessions and reports while keeping participants."""
+    svc.clear_meetings(container, db)
+
+
 @router.get("/{meeting_id}", response_model=MeetingOut)
 def get_meeting(meeting_id: str, container: Container = Depends(get_container), db: Session = Depends(get_db)):
     return _out(container, svc.get_meeting(db, meeting_id))
+
+
+@router.delete("/{meeting_id}", status_code=204)
+def delete_meeting(meeting_id: str, container: Container = Depends(get_container), db: Session = Depends(get_db)):
+    svc.delete_meeting(container, db, meeting_id)
 
 
 @router.post("/{meeting_id}/join", response_model=MeetingOut)
